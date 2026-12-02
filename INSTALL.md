@@ -258,8 +258,7 @@ Notes:
 > ```
 >
 > `dkms status` should then list the module as `installed` for your current
-> `uname -r`. **Do keep updating the Pis** — just make sure the headers track
-> the kernel so DKMS can do its job unattended.
+> `uname -r`.
 >
 > If `dkms autoinstall` fails even with the headers present, the new kernel changed
 > an API the driver uses: read `/var/lib/dkms/rtl88x2eu/5.15.0.1/build/make.log`
@@ -269,6 +268,38 @@ Notes:
 > in the vendored driver (`third_party/rtl8812eu/VENDOR.md`). A Pi installed before
 > that fix still has the old source in `/usr/src/rtl88x2eu-5.15.0.1`: copy the fixed
 > `Makefile` and `os_dep/linux/ioctl_cfg80211.c` there, then run the recovery above.
+
+#### Kernel update policy: hold the kernel, update it on purpose
+
+Even with the headers in place, a new kernel can change an API this out-of-tree
+driver uses, and the build fails. Upstream fixes these from time to time (its
+history has fixes for 6.12, 6.17 and 6.18), and Raspberry Pi kernels sometimes
+get a newer API early, as 6.12.115 did. The failure only shows after the
+reboot, as a missing radio and no video. On Pi OS the new kernel also replaces
+the boot image when it's installed, so going back to the old one is awkward.
+
+So the **kernel packages are held** and everything else updates normally with
+`apt upgrade`. The kernel is updated on purpose, at the bench, when there is
+time to test:
+
+```bash
+# RPi5 (Pi OS): the kernel metapackages that pull in new kernel versions
+KPKGS="linux-image-rpi-2712 linux-image-rpi-v8 linux-headers-rpi-2712 linux-headers-rpi-v8"
+sudo apt-mark hold $KPKGS            # normal state
+apt-mark showhold                    # check what is held
+
+# Deliberate kernel update:
+sudo apt-mark unhold $KPKGS
+sudo apt update && sudo apt upgrade
+sudo dkms status                     # BEFORE rebooting: the newest kernel must show "installed"
+# not installed -> do not go to the field; read make.log (above) and fix the driver first
+sudo reboot
+# after the reboot: wlan1 in monitor mode, video on the GS (§7), then hold again:
+sudo apt-mark hold $KPKGS
+```
+
+The RPi4B runs Ubuntu, where the kernel metapackages have other names. Check
+them on the Pi before holding (`dpkg -l 'linux-*raspi*' | grep ^ii`).
 
 ### 3.3 Build + install wfb-ng (from this repo) ✅ *(verified — RPi5)*
 
