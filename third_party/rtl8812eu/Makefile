@@ -48,6 +48,17 @@ endif
 
 EXTRA_CFLAGS += -I$(src)/include
 
+# Local change (wave_rover_wireless, see VENDOR.md): read the kernel's own cfg80211.h to see whether
+# cfg80211_ops.set_monitor_channel takes a struct net_device argument. Mainline Linux added it in 6.13,
+# but the Raspberry Pi OS 6.12.115 kernel has it too (its build failed with -Wincompatible-pointer-types,
+# 2026-12-03), so the LINUX_VERSION_CODE check alone picks the wrong signature there.
+# $(srctree) is the kernel source / headers tree while kbuild reads this file; outside kbuild the file is
+# not found and the result is "no", which changes nothing (the version check in the .c file still applies).
+RTW_MONITOR_CHANNEL_NETDEV := $(shell grep -A1 '(\*set_monitor_channel)' $(srctree)/include/net/cfg80211.h 2>/dev/null | grep -c 'struct net_device')
+ifneq ($(RTW_MONITOR_CHANNEL_NETDEV),0)
+EXTRA_CFLAGS += -DRTW_SET_MONITOR_CHANNEL_HAS_NETDEV
+endif
+
 EXTRA_LDFLAGS += --strip-debug
 
 CONFIG_AUTOCFG_CP = n

@@ -136,7 +136,11 @@ STBC on, LDPC on, MCS 1).
 Because the driver is out-of-tree it must be rebuilt for every kernel — hence
 **DKMS**, which recompiles it automatically on kernel upgrades. It's built
 per-machine: the RPi4B runs Ubuntu's 6.8 kernel, the RPi5 runs Raspberry Pi
-OS's 6.12; same source, two builds (INSTALL §§2–3).
+OS's 6.12; same source, two builds (INSTALL §§2–3). Kernels sometimes change
+the API the driver uses, and the driver picks the API by kernel version. When a
+kernel gets a newer API early (backported), the build fails and DKMS leaves the
+Pi without a driver after an upgrade. For the one case seen, the driver's
+Makefile checks the kernel's own header instead (`third_party/rtl8812eu/VENDOR.md`).
 
 One deliberate oddity: `wifi_region = 'BO'` in the config. Regulatory
 domains cap TX power per channel; wfb-ng ships that workaround so the kernel

@@ -7320,7 +7320,9 @@ static void rtw_get_chbwoff_from_cfg80211_chan_def(
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)) */
 
 static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
+/* Local change (wave_rover_wireless): RTW_SET_MONITOR_CHANNEL_HAS_NETDEV comes from the Makefile, which reads
+ * the kernel's cfg80211.h, for kernels below 6.13 that already have the new signature (Raspberry Pi 6.12.115). */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)) || defined(RTW_SET_MONITOR_CHANNEL_HAS_NETDEV)
   , struct net_device *dev, struct cfg80211_chan_def *chandef
 #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
 	, struct cfg80211_chan_def *chandef

@@ -260,6 +260,15 @@ Notes:
 > `dkms status` should then list the module as `installed` for your current
 > `uname -r`. **Do keep updating the Pis** — just make sure the headers track
 > the kernel so DKMS can do its job unattended.
+>
+> If `dkms autoinstall` fails even with the headers present, the new kernel changed
+> an API the driver uses: read `/var/lib/dkms/rtl88x2eu/5.15.0.1/build/make.log`
+> for the first `error:`. A failed DKMS build also makes `apt upgrade` report errors
+> for the kernel packages; once the module builds, `sudo dpkg --configure -a` finishes
+> them. Seen 2026-12-03 on the RPi5 (kernel 6.12.115, `set_monitor_channel`), fixed
+> in the vendored driver (`third_party/rtl8812eu/VENDOR.md`). A Pi installed before
+> that fix still has the old source in `/usr/src/rtl88x2eu-5.15.0.1`: copy the fixed
+> `Makefile` and `os_dep/linux/ioctl_cfg80211.c` there, then run the recovery above.
 
 ### 3.3 Build + install wfb-ng (from this repo) ✅ *(verified — RPi5)*
 
