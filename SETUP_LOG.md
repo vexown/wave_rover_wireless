@@ -17,8 +17,8 @@ ground station, over a long-range digital radio link (not normal WiFi).
 
 | Role | Device | OS | Notes |
 |------|--------|----|-------|
-| **Air side** (TX) | Raspberry Pi 4B | Ubuntu (kernel `6.8.0-1057-raspi`) | On the Wave Rover robot. Ubuntu chosen for **ROS2**. Camera Module 3 capture already working here. |
-| **Ground station** (RX) | Raspberry Pi 5 | Raspberry Pi OS Bookworm 64-bit (kernel `6.12.75+rpt-rpi-2712`) | Receives + decodes + displays video. **No hardware video decoder** — software-decodes H.264 fine. |
+| **Air side** (TX) | Raspberry Pi 4B | Ubuntu (kernel `6.8.0-1068-raspi`) | On the Wave Rover robot. Ubuntu chosen for **ROS2**. Camera Module 3 capture already working here. |
+| **Ground station** (RX) | Raspberry Pi 5 | Raspberry Pi OS Bookworm 64-bit (kernel `6.12.115+rpt-rpi-2712`) | Receives + decodes + displays video. **No hardware video decoder** — software-decodes H.264 fine. |
 | **Radios** ×2 | BL-M8812EU2 | — | Bare USB modules, **Realtek RTL8812EU** chipset. Need soldering (USB + power). |
 
 ## How it works (mental model)
@@ -99,12 +99,14 @@ ROBOT (RPi4B / drone profile)                  GROUND (RPi5 / gs profile)
   **Goal:** controller migration — Xbox 360 receiver moves to the RPi5, GS
   sends control over the tunnel, RPi4B relays to the ESP32 over UART
   (unchanged). Needs tunnel RTT measured for teleop feasibility.
-- [~] **12. RPi4B "won't boot" → root-caused: SD controller stalls under load.**
-  Not corruption (fsck clean) — the dying card freezes ~90 s into boot under
+- [x] **12. RPi4B "won't boot" → root-caused: SD controller stalls under load.**
+  Not corruption (fsck clean) — the dying card froze ~90 s into boot under
   concurrent I/O. **Rescued (ddrescue, 100%) + cloned to a fresh 32 GB card**
-  (file-level, labels+PARTUUIDs matched; INSTALL §8). **Boot test in the robot
-  still PENDING** — close when it streams on power-up. High-endurance card
-  ordered for the permanent fix.
+  (file-level, labels+PARTUUIDs matched; INSTALL §8). **Cloned card BOOTS ✅**
+  (`ssh rpi4b` up, Ubuntu 24.04, root 32% of 28 GB, 47.7 °C) — card was the
+  fault, confirmed. Full FPV-link streaming retest passed 2026-11-15 (user saw
+  the camera view on the RPi5) and again 2026-12-04 after the kernel update
+  below. High-endurance card ordered as the long-term fix.
 
 ## Radio wiring reference (BL-M8812EU2)
 
@@ -145,6 +147,35 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 ---
 
 ## Journal
+
+### 2026-12-04 — Both Pis: kernel driver fixed, kernel packages held
+
+- **RPi5 (2026-12-03):** the 2026-11-29 `apt upgrade` brought kernel
+  6.12.115, the driver did not build for it (`set_monitor_channel` signature),
+  no radio, no video. Fixed in the vendored driver (VENDOR.md), video back.
+  Kernel metapackages held (INSTALL §3.2, "Kernel update policy").
+- **RPi4B:** the 2026-11-11 `apt upgrade` had stopped halfway on kernel
+  `6.8.0-1068-raspi`. The DKMS build for 1068 failed (its log was cut off, but
+  Ubuntu's 1068 headers have the same backported `set_monitor_channel`
+  signature, so the old source could not build there). That left
+  `linux-headers-6.8.0-1068-raspi` half-configured and the kernel trigger
+  pending; the Pi kept booting 1057.
+- Fixed driver source copied into `/usr/src/rtl88x2eu-5.15.0.1` (originals kept
+  as `*.orig`), DKMS built 1068 OK, `dpkg --configure -a` finished the packages.
+- `flash-kernel` then failed: `/boot/firmware` is read-only on purpose (§2.4).
+  Unlocked it for the job and locked it again; 1068 kernel, initrd and the boot
+  firmware (unchanged since June because of the read-only mount) were copied.
+  `flash-kernel` ran twice and its second run overwrote `vmlinuz.bak` /
+  `initrd.img.bak` with 1068, so the 1057 kernel was copied there by hand as
+  `vmlinuz.1057` / `initrd.img.1057` (fallback).
+- Rebooted: kernel `6.8.0-1068-raspi`, 8812eu loaded, monitor mode on channel
+  165, `wifibroadcast@drone` and `fpv-cam` running, packets flowing, video on
+  the GS. `linux-image-raspi` and `linux-headers-raspi` held.
+  `unattended-upgrades` is enabled on this Pi; it skips held packages.
+- At boot on 1068: a `UBSAN: invalid-load` backtrace in the driver
+  (`hal/phydm/phydm_ccx.c:724`, from `rtw_acs_trigger`), before wfb-ng set
+  monitor mode. Matches the scan backtrace INSTALL §2.1 already lists as
+  harmless; the link works.
 
 ### 2026-07-02 (night) — RPi4B "dead" → SD rescued + cloned to a fresh 32 GB card
 

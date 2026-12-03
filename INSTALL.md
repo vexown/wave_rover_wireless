@@ -14,7 +14,7 @@ see [`SETUP_LOG.md`](SETUP_LOG.md).
 
 ## 0. Bill of materials
 
-- 1× Raspberry Pi 4B — **air side** (on the robot), runs Ubuntu (for ROS2), kernel `6.8.0-1057-raspi` (arm64).
+- 1× Raspberry Pi 4B — **air side** (on the robot), runs Ubuntu (for ROS2), kernel `6.8.0-1068-raspi` (arm64).
 - 1× Raspberry Pi 5 — **ground station**, Raspberry Pi OS Bookworm 64-bit.
 - 2× **BL-M8812EU2** USB modules (Realtek **RTL8812EU**, enumerate as `0bda:a81a`).
 - 1× Raspberry Pi Camera Module 3 (on the air side).
@@ -41,7 +41,7 @@ Pi's USB port** (TX peaks ~2.5 A).
 
 ## 2. Air side — Raspberry Pi 4B (Ubuntu)
 
-### 2.1 Install the RTL8812EU driver ✅ *(verified — RPi4B, kernel 6.8.0-1057-raspi)*
+### 2.1 Install the RTL8812EU driver ✅ *(verified — RPi4B, kernels 6.8.0-1057-raspi and 6.8.0-1068-raspi)*
 
 The driver is **vendored in this repo** at `third_party/rtl8812eu/` (tag
 `v5.15.0.1`, already configured for arm64). No internet clone needed — build it
@@ -165,7 +165,8 @@ sudo mount -o remount,ro /boot/firmware                        # apply now
 findmnt -no OPTIONS /boot/firmware | tr ',' '\n' | grep -x ro  # confirms: ro
 ```
 
-**To edit `config.txt` later** (camera/kernel tweaks) unlock it briefly:
+**To edit `config.txt` later** (camera/kernel tweaks) unlock it briefly. A
+kernel update needs the same unlock (see "Kernel update policy" in §3.2):
 
 ```bash
 sudo mount -o remount,rw /boot/firmware
@@ -264,8 +265,8 @@ Notes:
 > an API the driver uses: read `/var/lib/dkms/rtl88x2eu/5.15.0.1/build/make.log`
 > for the first `error:`. A failed DKMS build also makes `apt upgrade` report errors
 > for the kernel packages; once the module builds, `sudo dpkg --configure -a` finishes
-> them. Seen 2026-12-03 on the RPi5 (kernel 6.12.115, `set_monitor_channel`), fixed
-> in the vendored driver (`third_party/rtl8812eu/VENDOR.md`). A Pi installed before
+> them. Seen 2026-12-03 on the RPi5 (kernel 6.12.115, `set_monitor_channel`) and on
+> the RPi4B (Ubuntu 6.8.0-1068, same function), fixed in the vendored driver (`third_party/rtl8812eu/VENDOR.md`). A Pi installed before
 > that fix still has the old source in `/usr/src/rtl88x2eu-5.15.0.1`: copy the fixed
 > `Makefile` and `os_dep/linux/ioctl_cfg80211.c` there, then run the recovery above.
 
@@ -298,8 +299,38 @@ sudo reboot
 sudo apt-mark hold $KPKGS
 ```
 
-The RPi4B runs Ubuntu, where the kernel metapackages have other names. Check
-them on the Pi before holding (`dpkg -l 'linux-*raspi*' | grep ^ii`).
+**RPi4B (Ubuntu)**: the kernel metapackages have other names
+(`linux-raspi` is not installed there):
+
+```bash
+KPKGS="linux-image-raspi linux-headers-raspi"
+```
+
+The same steps apply, with two differences:
+
+- **`unattended-upgrades` is enabled** on the RPi4B (Ubuntu default) and runs
+  daily. It skips held packages, so the hold also stops kernels arriving that way.
+- **`/boot/firmware` is read-only** (§2.4). Ubuntu's `flash-kernel` copies the new
+  kernel, initrd and boot firmware there, and on a read-only partition it fails
+  with `Read-only file system`: the kernel installs, but the Pi keeps booting the
+  old one and `flash-kernel` is left half-configured. This happened on
+  2026-11-11. Unlock the partition for the update, and keep a copy of the
+  running kernel there first, because `flash-kernel` can run twice in one
+  `apt` run and its second run overwrites `vmlinuz.bak` / `initrd.img.bak` with
+  the new files:
+
+```bash
+# RPi4B deliberate kernel update, before "sudo apt upgrade":
+sudo mount -o remount,rw /boot/firmware
+sudo cp /boot/vmlinuz-$(uname -r)    /boot/firmware/vmlinuz.old-kernel
+sudo cp /boot/initrd.img-$(uname -r) /boot/firmware/initrd.img.old-kernel
+# ... unhold, upgrade, check dkms status as above ...
+sudo mount -o remount,ro /boot/firmware           # before the reboot
+```
+
+If the new kernel does not boot: SD card in a PC, on the `system-boot` (FAT)
+partition copy `vmlinuz.old-kernel` over `vmlinuz` and `initrd.img.old-kernel`
+over `initrd.img`.
 
 ### 3.3 Build + install wfb-ng (from this repo) ✅ *(verified — RPi5)*
 
