@@ -165,8 +165,25 @@ sudo mount -o remount,ro /boot/firmware                        # apply now
 findmnt -no OPTIONS /boot/firmware | tr ',' '\n' | grep -x ro  # confirms: ro
 ```
 
-**To edit `config.txt` later** (camera/kernel tweaks) unlock it briefly. A
-kernel update needs the same unlock (see "Kernel update policy" in §3.2):
+**Helper script** for both Pis: [`tools/bootfs.sh`](tools/bootfs.sh). Install it once:
+
+```bash
+sudo install -m 755 ~/wave_rover_wireless/tools/bootfs.sh /usr/local/bin/bootfs
+```
+
+| Command | Does |
+|---|---|
+| `bootfs status` | read-only right now? read-only at boot (`fstab`)? |
+| `bootfs unlock` / `bootfs lock` | writable / read-only again, until the next reboot (the two remount commands below) |
+| `bootfs enable` / `bootfs disable` | the `fstab` change above (`ro` at every boot), or its reverse; also applied right away |
+
+Tested on the RPi5 on 2026-12-05 (`status`, `unlock`, `lock`). `enable` /
+`disable` were tested only on copies of both Pis' `fstab`; the RPi5's `fstab`
+was changed by hand with the commands above.
+
+**To edit `config.txt` later** (camera/kernel tweaks) unlock it briefly
+(`bootfs unlock` … `bootfs lock`, or by hand as below). A kernel update needs the
+same unlock (see "Kernel update policy" in §3.2):
 
 ```bash
 sudo mount -o remount,rw /boot/firmware
@@ -178,7 +195,7 @@ sudo mount -o remount,ro /boot/firmware
 > the Pi **booted clean** — `/boot/firmware` still `ro`, `config.txt` intact, no
 > fsck. The ext4 *root* is journaled so it self-recovers; for full power-cut
 > immunity an **overlayroot** read-only root is the next-session upgrade. The GS
-> benefits from the same `ro` boot trick if it's ever hard-cut.
+> has the same `ro` boot partition since 2026-12-05 (§3.5).
 
 ## 3. Ground station — Raspberry Pi 5 (Raspberry Pi OS Bookworm 64-bit)
 
@@ -308,10 +325,12 @@ sudo apt-mark hold $KPKGS            # normal state
 apt-mark showhold                    # check what is held
 
 # Deliberate kernel update:
+bootfs unlock                        # /boot/firmware is read-only (§3.5); the kernel is copied there
 sudo apt-mark unhold $KPKGS
 sudo apt update && sudo apt upgrade
 sudo dkms status                     # BEFORE rebooting: the newest kernel must show "installed"
 # not installed -> do not go to the field; read make.log (above) and fix the driver first
+bootfs lock
 sudo reboot
 # after the reboot: wlan1 in monitor mode, video on the GS (§7), then hold again:
 sudo apt-mark hold $KPKGS
@@ -478,6 +497,31 @@ race against USB enumeration of `wlan1`. `Restart=on-failure` (5s) usually
 self-heals it within seconds; if not, bind the umbrella to the interface by
 uncommenting/adapting the `Requires=`/`After=sys-subsystem-net-devices-<iface>.device`
 lines in `/lib/systemd/system/wifibroadcast.service`.
+
+### 3.5 Read-only boot partition ✅ *(verified — RPi5, 2026-12-05)*
+
+Same as the RPi4B (§2.4): a handheld gets its power cut too, and a cut while the
+FAT boot partition is being written can leave the Pi unbootable. Install
+`bootfs` (§2.4) and make `/boot/firmware` read-only:
+
+```bash
+sudo install -m 755 ~/wave_rover_wireless/tools/bootfs.sh /usr/local/bin/bootfs
+bootfs enable        # done by hand on 2026-12-05 with the §2.4 commands, same result
+bootfs status        # now: read-only, at boot: read-only
+```
+
+Anything that writes there needs `bootfs unlock` first and `bootfs lock` after:
+editing `config.txt`, a kernel update (§3.2), and an `apt upgrade` that updates
+the boot firmware package (`raspi-firmware`). Without the unlock, expect `apt`
+to fail for that package with `Read-only file system`, as `flash-kernel` did on
+the RPi4B (§3.2). Not yet seen on the RPi5: Pi OS's kernel hook
+(`z50-raspi-firmware`) copies the kernel and initramfs into `/boot/firmware`.
+
+This protects only the boot partition. The main (ext4) partition stays
+writable while the GS is still being developed; making it read-only too
+(Pi OS: `raspi-config` → Performance → Overlay File System) is planned for when
+the GS setup is stable. Until then, shut the GS down (Pi 5 power button) before
+switching its battery off when possible.
 
 ## 4. Pairing the link (keys + channel) ✅ *(verified)*
 

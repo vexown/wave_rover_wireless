@@ -178,7 +178,13 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 - Also added to §3.1: `apt full-upgrade` + reboot before building the driver.
 - Driver built on the newer kernel **6.12.119** with the `set_monitor_channel`
   fix. Video works again.
-- **Not redone yet on the new install:** the kernel hold (INSTALL §3.2).
+- Kernel metapackages held again on the new install (INSTALL §3.2).
+- `/boot/firmware` made read-only like on the RPi4B (new INSTALL §3.5), and
+  `tools/bootfs.sh` added for both Pis: `bootfs status / unlock / lock /
+  enable / disable`. The main partition stays writable while the GS is still
+  being developed; a read-only overlay root is planned once it is stable.
+  TRIM was already on (`fstrim.timer`, weekly; the card slot supports discard),
+  also on the old install, so TRIM alone did not prevent the slowdown.
 
 ### 2026-12-04 — Both Pis: kernel driver fixed, kernel packages held
 
