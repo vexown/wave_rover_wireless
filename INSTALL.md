@@ -177,7 +177,8 @@ sudo install -m 755 ~/wave_rover_wireless/tools/bootfs.sh /usr/local/bin/bootfs
 | `bootfs unlock` / `bootfs lock` | writable / read-only again, until the next reboot (the two remount commands below) |
 | `bootfs enable` / `bootfs disable` | the `fstab` change above (`ro` at every boot), or its reverse; also applied right away |
 
-Tested on the RPi5 on 2026-12-05 (`status`, `unlock`, `lock`). `enable` /
+Tested on the RPi5 on 2026-12-05 (`status`, `unlock`, `lock`) and installed on
+the RPi4B the same day (`status` reads its Ubuntu `fstab` line correctly). `enable` /
 `disable` were tested only on copies of both Pis' `fstab`; the RPi5's `fstab`
 was changed by hand with the commands above.
 
