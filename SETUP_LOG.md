@@ -148,6 +148,38 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 
 ## Journal
 
+### 2026-12-05 — GS SD card slow → card reset + GS reinstalled from INSTALL §3
+
+- **Symptom (RPi5):** boot took 1–5 min (2 min 48 s measured: 64.7 s in the
+  kernel, dbus 33.6 s), the screen went black, some boots failed, and once bash
+  got `Input/output error` reading `/etc/profile`. The kernel logged
+  `mmc0: Card stuck being busy!`. Writes were slow (6.8 MB/s direct, 1.5 s for
+  200 synced 4 KB writes); reads were normal. Official PSU: no change. Cleaning
+  and reseating the card: no change.
+- **Card:** Samsung EVO Plus 256 GB (CID name EE4S5, 05/2023), SDR104.
+- Backed up the GS config (keys, wfb config, network, home), then copied all
+  files off the card on the PC (read-only mount, 6.5 GB, no read errors).
+- `f3probe --destructive`: genuine, full 238.75 GB, no errors. That wiped it.
+- Fresh Pi OS Bookworm on the **same card**: boot 22 s, then 11 s after the
+  update; 66 MB/s direct writes, 0.85 s for the 200 synced writes, no card
+  errors. So the card's hardware is fine and the old install's state on it was
+  the problem. Why exactly is not known; the leading suspect is the card's
+  internal housekeeping after many power cuts while writing (both Pis are
+  usually switched off by cutting power).
+- **Reinstalled per INSTALL §3, which turned up four gaps (all fixed now):**
+  - `make deb` for wfb-ng failed: `setup.py` needs `README.md`, missing in
+    `third_party/wfb-ng` since the 2026-07-02 restructure. Restored (0e8be9a).
+  - §3.2 listed `raspberrypi-kernel-headers`, an old package that only brings
+    6.1.21 headers. The right headers were already installed.
+  - §3.4 only described generating new keys. A reinstall must restore the old
+    keys and config instead (done; `gs.key` hash matched the old install).
+  - §5 did not list `gstreamer1.0-tools`, so `play.sh` failed with
+    "gst-launch-1.0: command not found".
+- Also added to §3.1: `apt full-upgrade` + reboot before building the driver.
+- Driver built on the newer kernel **6.12.119** with the `set_monitor_channel`
+  fix. Video works again.
+- **Not redone yet on the new install:** the kernel hold (INSTALL §3.2).
+
 ### 2026-12-04 — Both Pis: kernel driver fixed, kernel packages held
 
 - **RPi5 (2026-12-03):** the 2026-11-29 `apt upgrade` brought kernel

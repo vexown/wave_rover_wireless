@@ -203,23 +203,38 @@ uname -m                                               # on the Pi => aarch64
 cat /etc/os-release | grep PRETTY                      # => Debian 12 (bookworm)
 ```
 
-### 3.2 Install the RTL8812EU driver ✅ *(verified — RPi5, kernel 6.12.75+rpt-rpi-2712)*
+Then bring it up to date **before** building the driver, so DKMS builds it for
+the kernel the Pi will actually run, and reboot:
+
+```bash
+sudo apt update && sudo apt full-upgrade -y && sudo reboot
+```
+
+Once the GS works, hold the kernel packages (§3.2, "Kernel update policy").
+
+### 3.2 Install the RTL8812EU driver ✅ *(verified — RPi5, kernel 6.12.75+rpt-rpi-2712; again on a fresh install 2026-12-04, 6.12.119+rpt-rpi-2712)*
 
 Same vendored driver as the air side — **identical build on arm64**. The only
 OS difference from Ubuntu (§2.1) is the **kernel-headers package name**: on
-Raspberry Pi OS it's `raspberrypi-kernel-headers`, not `linux-headers-$(uname -r)`.
+Raspberry Pi OS the headers come from the `linux-headers-rpi-2712` (Pi 5) and
+`linux-headers-rpi-v8` metapackages, not `linux-headers-$(uname -r)`. On the
+fresh install of 2026-12-04 they were already there after `apt full-upgrade`
+(§3.1), matching the running kernel.
 
 ```bash
 # Clone this repo (HTTPS — no GitHub SSH key needed on a fresh Pi)
 cd ~ && git clone https://github.com/vexown/wave_rover_wireless.git
 cd wave_rover_wireless
 
-# Build prerequisites (note the Pi-OS-specific headers package)
+# Build prerequisites (the kernel headers are already on Pi OS, see above)
 sudo apt update
-sudo apt install -y git dkms build-essential bc raspberrypi-kernel-headers
+sudo apt install -y git dkms build-essential bc
 
 # Confirm the headers match the running kernel (bites people on Bookworm)
 ls -d /lib/modules/$(uname -r)/build      # must exist and resolve
+# Missing? -> sudo apt install -y linux-headers-rpi-2712
+# (Do NOT use `raspberrypi-kernel-headers`, the old name earlier notes gave: on a
+#  2026-12-04 fresh install it only brought headers for the old 6.1.21 kernels.)
 
 # Build + install from the vendored copy, then load it
 cd third_party/rtl8812eu
@@ -241,8 +256,11 @@ Notes:
 - On **Pi OS the card is named `wlan1`** (not `wlxXXXX` like Ubuntu in §2.1).
   Either way wfb-ng autodetects by driver (`rtl88x2eu`), so the name doesn't matter.
 - The onboard `wlan0` (Broadcom) is the SSH path on the RPi5 — leave it alone.
-- Bookworm now ships a **6.12** kernel; the vendored driver builds fine on it
-  (the earlier worry about 6.12+ vs the out-of-tree driver didn't materialize).
+- Bookworm now ships a **6.12** kernel. The vendored driver builds on it, but
+  from 6.12.115 only with our `set_monitor_channel` fix (`third_party/rtl8812eu/VENDOR.md`).
+- `dkms-install.sh` (upstream's script) also **disables IPv6**: it appends three
+  `disable_ipv6` lines to `/etc/sysctl.conf` and applies them. Running it twice
+  appends them twice (harmless).
 
 > ⚠️ **Kernel updates and DKMS.** The driver is an out-of-tree module built for
 > one exact kernel version. DKMS is supposed to rebuild it automatically when
@@ -371,6 +389,17 @@ you create that next.
 
 ### 3.4 Configure + start the ground station ✅ *(verified — RPi5)*
 
+> **Reinstalling an existing GS** (new or wiped SD card): do **not** run
+> `wfb_keygen` — new keys no longer pair with the robot, which keeps the old
+> `drone.key`. Restore these files from a backup of the old card instead, then do
+> step 3 below:
+> `/etc/gs.key`, `/etc/drone.key`, `/etc/wifibroadcast.cfg`,
+> `/etc/modprobe.d/wfb.conf`, `~/play.sh`. Check that `sudo sha256sum /etc/gs.key`
+> matches the old install's hash. Done this way on 2026-12-04 (hash matched, the
+> robot's video came through with no change on the robot). `wifibroadcast@gs`
+> fails to start while the radio is unplugged (no interface for `--wlans`); it
+> starts by itself at the next boot with the radio in.
+
 ```bash
 # 1. Generate the matched key pair ONCE (here on the GS).
 #    Keep gs.key here; drone.key gets copied to the air side (§4).
@@ -485,8 +514,15 @@ the `!` separators:
 DISPLAY=:0 gst-launch-1.0 udpsrc port=5600 caps=application/x-rtp,media=video,encoding-name=H264,payload=96 ! rtph264depay ! avdec_h264 ! videoconvert ! autovideosink sync=false
 ```
 
-Needs `gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav`
-on the GS (`avdec_h264`). Result: the test pattern (SMPTE color bars) appears on
+Needs GStreamer on the GS. A fresh Pi OS does not have `gst-launch-1.0`
+(`play.sh` then fails with "gst-launch-1.0: command not found"):
+
+```bash
+sudo apt install -y gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+```
+
+(`tools` = `gst-launch-1.0`, `good` = RTP, `bad` = `h264parse`, `libav` = the
+`avdec_h264` decoder.) Result: the test pattern (SMPTE color bars) appears on
 the GS screen. While it runs, `wfb-cli gs`'s **video** panel shows `recv` pkt/s
 climbing and `Flow: ~2000 kbit/s`.
 
