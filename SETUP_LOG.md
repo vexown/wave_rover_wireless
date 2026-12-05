@@ -97,9 +97,10 @@ ROBOT (RPi4B / drone profile)                  GROUND (RPi5 / gs profile)
   the robot transmits video (0% with the camera stopped), in runs of at most
   3. Good enough for driving commands at 50 Hz with a stop timeout on the
   robot. Details in the journal. ✅
-  **Next:** controller migration — Xbox 360 receiver moves to the RPi5, GS
-  sends control over the tunnel, RPi4B relays to the ESP32 over UART
-  (unchanged).
+- [x] **13. Controller on the GS** — **WORKS 2026-12-05**: Xbox 360 receiver
+  on the RPi5, frames every 20 ms over the tunnel (`controller-tx.service`,
+  INSTALL §3.6), RPi4B bridge relays them to the ESP32 and stops the robot
+  0.3 s after they stop. Smooth driving on the bench, no timeouts in 90 s. ✅
 - [x] **12. RPi4B "won't boot" → root-caused: SD controller stalls under load.**
   Not corruption (fsck clean) — the dying card froze ~90 s into boot under
   concurrent I/O. **Rescued (ddrescue, 100%) + cloned to a fresh 32 GB card**
@@ -148,6 +149,32 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 ---
 
 ## Journal
+
+### 2026-12-05 (evening) — Xbox controller moved to the GS, driving over the tunnel
+
+- **Receiver on the RPi5:** the kernel's `xpad` driver handles the Xbox 360
+  Wireless Receiver (`045e:0719`); `/dev/input/js0` appears when the
+  controller connects and goes away when it disconnects. Nothing installed.
+  Its axis numbers differ from `xboxdrv`'s (axes 2–5: LT, RX, RY, RT instead
+  of RX, RY, RT, LT), measured by moving each control in turn.
+- **Path:** `control/controller_tx.py` on the GS sends the controller frame
+  (`S|LX:…|E`, 95–135 bytes) every 20 ms by UDP to `10.5.0.2:5800`. On the
+  robot, `pi_uart_bridge` (wave_rover_pi) passes the newest frame to the ESP32
+  every 10 ms, and after 300 ms without a frame sends one neutral frame and
+  stops.
+- **Stop when the controller goes away** (battery pulled, receiver unplugged):
+  `js0` gone on the GS → neutral frame on the robot took 0.27–0.29 s (journal
+  timestamps, both Pis NTP-synced). Wheels stopped by themselves each time;
+  driving resumed after reconnecting.
+- **Bug found and fixed (`d1f022b`):** the first version sent a frame after
+  every controller event and pushed its next send time 20 ms ahead each time.
+  Holding the stick still after moving it then sent nothing for up to seconds,
+  and the robot stopped after 300 ms: stutters, 15 timeouts in 90 s of
+  driving. Now frames go out on a fixed 20 ms clock. Re-test, 90 s of driving:
+  50 frames every second, **no timeouts**.
+- wfb-server's per-second `incoming` counter on the tunnel counts batches,
+  not packets: `wfb_tun` packs packets that arrive within 5 ms into one
+  (`agg_timeout_ms`, `src/wfb_tun.c`).
 
 ### 2026-12-05 (later) — wfb IP tunnel tested: uplink loses ~21% while video runs
 

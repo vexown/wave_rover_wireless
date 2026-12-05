@@ -524,7 +524,7 @@ writable while the GS is still being developed; making it read-only too
 the GS setup is stable. Until then, shut the GS down (Pi 5 power button) before
 switching its battery off when possible.
 
-### 3.6 Xbox 360 controller → robot (`controller-tx.service`) ⏳ *(not yet verified on the robot)*
+### 3.6 Xbox 360 controller → robot (`controller-tx.service`) ✅ *(verified — RPi5 → RPi4B, 2026-12-05)*
 
 The Xbox 360 Wireless Receiver (USB `045e:0719`) plugs into the GS. The
 kernel's own `xpad` driver handles it and creates `/dev/input/js0`. Nothing to
