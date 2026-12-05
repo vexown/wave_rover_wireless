@@ -91,14 +91,15 @@ ROBOT (RPi4B / drone profile)                  GROUND (RPi5 / gs profile)
   journal). Fix: `udpsink sync=false`. **Verified by a 15-min soak — stays as
   fast as at start** (creep previously showed well within that window). ✅
 - [ ] **10. Mount on the robot** — antennas, power, range. Clone SD to a fresh card.
-- [ ] **11. Test the wfb IP tunnel** (started 2026-07-02, aborted when the RPi4B
-  died mid-test). Findings so far: GS end is `gs-wfb` = `10.5.0.1/24`, up;
-  ping to assumed drone `10.5.0.2` got no reply **but the robot was down** —
-  retest once it's back, and find the drone's actual tunnel IP
-  (`ip -brief addr` on the RPi4B / `[drone_tunnel]` in its wifibroadcast.cfg).
-  **Goal:** controller migration — Xbox 360 receiver moves to the RPi5, GS
+- [x] **11. Test the wfb IP tunnel** — **TESTED 2026-12-05** (bench, ~2 m).
+  GS `gs-wfb` = `10.5.0.1/24`, robot `drone-wfb` = `10.5.0.2/24`. Round trip
+  13–44 ms. Robot → GS loses nothing; GS → robot loses ~21% of packets while
+  the robot transmits video (0% with the camera stopped), in runs of at most
+  3. Good enough for driving commands at 50 Hz with a stop timeout on the
+  robot. Details in the journal. ✅
+  **Next:** controller migration — Xbox 360 receiver moves to the RPi5, GS
   sends control over the tunnel, RPi4B relays to the ESP32 over UART
-  (unchanged). Needs tunnel RTT measured for teleop feasibility.
+  (unchanged).
 - [x] **12. RPi4B "won't boot" → root-caused: SD controller stalls under load.**
   Not corruption (fsck clean) — the dying card froze ~90 s into boot under
   concurrent I/O. **Rescued (ddrescue, 100%) + cloned to a fresh 32 GB card**
@@ -147,6 +148,49 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 ---
 
 ## Journal
+
+### 2026-12-05 (later) — wfb IP tunnel tested: uplink loses ~21% while video runs
+
+Bench test, GS and robot about 2 m apart, video running unless noted.
+
+- **Addresses:** GS `gs-wfb` = `10.5.0.1/24`, robot `drone-wfb` =
+  `10.5.0.2/24`. The tunnel acts as a normal IP link: `ping`, UDP and `ssh`
+  work over it. It has no acknowledgements or resends; each packet is just
+  sent twice (`-k 1 -n 2`).
+- **ping GS → robot**, 100 at 5 Hz: 21% lost, round trip min 13 ms, median
+  24 ms, max 44 ms.
+- **One direction at a time**, 200 UDP packets of 20 bytes at 20 Hz, and
+  wfb-server's own counters read from its JSON API (port 8103 on the GS, 8102
+  on the robot):
+  - robot → GS: 0 lost.
+  - GS → robot: ~18% lost. The GS injected 515 tunnel frames without drops;
+    the robot's radio received only 392. Those that arrived were all clean
+    (no `bad`/`dec_err`). Signal was strong (RSSI −36 to −53 dBm, SNR
+    23–40 dB). At the same time the robot sent ~500 video frames/s.
+- **Video on vs off** (`fpv-cam` stopped): GS → robot lost 33/200 with video,
+  **0/200 without**. So the robot misses uplink frames while it is
+  transmitting video. wfb-ng does not coordinate airtime between the two
+  ends; a frame that is missed is not resent.
+- At 20 Hz the lost packets were mostly every second one, so the losses line
+  up with something every 100 ms. 20 Hz and the camera's 30 frames/s line up
+  every 100 ms, so this fits packets landing in a video frame's burst (burst
+  timing not measured).
+- **Send rate**, GS → robot, video on, 15 s each:
+
+  | Rate | Lost | Most lost in a row | Longest silence |
+  |---|---|---|---|
+  | 20 Hz | 21.3% | 2 | 159 ms |
+  | 50 Hz | 21.4% | 3 | 80 ms |
+  | 100 Hz | 21.9% | 3 | 41 ms |
+
+  The loss stays at ~21%, but it comes in short runs, so the worst silence
+  shrinks as the rate goes up.
+- **Plan:** driving commands go over the tunnel at about 50 Hz, and the
+  robot stops if nothing arrives for a timeout (about 300 ms, to be set when
+  the code is written). The 21% depends on the
+  video's airtime (bitrate, MCS), so re-measure after changing those.
+  Range is not tested yet; the GS `wifi_txpower` (10 dBm bench setting)
+  drives this uplink.
 
 ### 2026-12-05 — GS SD card slow → card reset + GS reinstalled from INSTALL §3
 
