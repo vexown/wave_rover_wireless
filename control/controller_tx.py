@@ -53,21 +53,22 @@ def run_controller(js, sock):
     """Read the controller and send frames until it goes away (read raises OSError)."""
     state = dict.fromkeys(FIELDS, 0)
     next_send = time.monotonic()
-    last_error = None
+    last_error = ""  # differs from every real result, so the first send is printed too
 
     while True:
-        # The device delivers whole events; read every event that is waiting, then send.
-        timeout = max(0.0, next_send - time.monotonic())
+        # Read events until it is time to send. The deadline decides, not the events: while a
+        # stick moves, events arrive without a pause, and waiting for one would hold back the frames.
         while True:
-            ready, _, _ = select.select([js], [], [], timeout)
-            if not ready:
+            timeout = next_send - time.monotonic()
+            if timeout <= 0:
                 break
-            _, value, etype, number = JS_EVENT.unpack(js.read(JS_EVENT.size))
-            if etype & JS_EVENT_AXIS and number in AXIS_MAP:
-                state[AXIS_MAP[number]] = value
-            elif etype & JS_EVENT_BUTTON and number in BUTTON_MAP:
-                state[BUTTON_MAP[number]] = value
-            timeout = 0.0
+            ready, _, _ = select.select([js], [], [], timeout)
+            if ready:  # the device delivers whole 8-byte events
+                _, value, etype, number = JS_EVENT.unpack(js.read(JS_EVENT.size))
+                if etype & JS_EVENT_AXIS and number in AXIS_MAP:
+                    state[AXIS_MAP[number]] = value
+                elif etype & JS_EVENT_BUTTON and number in BUTTON_MAP:
+                    state[BUTTON_MAP[number]] = value
 
         try:
             sock.sendto(build_frame(state), ROBOT_ADDR)
