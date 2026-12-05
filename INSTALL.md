@@ -524,6 +524,32 @@ writable while the GS is still being developed; making it read-only too
 the GS setup is stable. Until then, shut the GS down (Pi 5 power button) before
 switching its battery off when possible.
 
+### 3.6 Xbox 360 controller → robot (`controller-tx.service`) ⏳ *(not yet verified on the robot)*
+
+The Xbox 360 Wireless Receiver (USB `045e:0719`) plugs into the GS. The
+kernel's own `xpad` driver handles it and creates `/dev/input/js0`. Nothing to
+install. The user needs the `input` group to read it
+(`id -nG`; Pi OS's default user has it).
+
+[`control/controller_tx.py`](control/controller_tx.py) reads the controller
+and sends its state every 20 ms as one UDP packet over the wfb tunnel to the
+robot (`10.5.0.2:5800`). On the robot, `pi_uart_bridge` (wave_rover_pi repo)
+passes it on to the ESP32 and stops the robot when packets stop. Why 20 ms:
+SETUP_LOG.md, 2026-12-05 tunnel test.
+
+The script's axis/button numbers are those of `xpad` (measured 2026-12-05).
+They are specific to `xpad`: with another driver, re-measure them.
+
+```bash
+cd ~/wave_rover_wireless && git pull
+sudo install -m644 control/controller-tx.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now controller-tx
+journalctl -u controller-tx -f    # "controller connected", "sending to the robot"
+```
+
+The service runs the script from the repo clone, so after a `git pull` only
+`sudo systemctl restart controller-tx` is needed.
+
 ## 4. Pairing the link (keys + channel) ✅ *(verified)*
 
 Already covered inline above, but the rules in one place:

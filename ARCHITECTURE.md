@@ -233,12 +233,15 @@ FEC, so any antenna hearing a fragment saves it: cheap spatial diversity.
 |---|---|---|
 | 0 | video (UDP 5602 → 5600) | the FPV feed |
 | 16 | mavlink | idle (no flight controller — future rover telemetry?) |
-| 32 | tunnel (`wfb_tun`) | idle IP tunnel over the link |
+| 32 | tunnel (`wfb_tun`) | IP tunnel: GS `10.5.0.1` ↔ robot `10.5.0.2`; carries the Xbox controller frames GS → robot (UDP 5800, INSTALL §3.6) |
 
 Same channel, same key, same radio; the port byte in the "MAC address" keeps
-them apart. The tunnel is worth remembering: it's a general bidirectional IP
-path over the wfb link — potentially the answer to "how do I send driving
-commands without the home WiFi," within the FEC/latency budget of the uplink.
+them apart. The tunnel is a general bidirectional IP path over the wfb link:
+`ping`, UDP and `ssh` work over it. It has no acknowledgements or resends.
+Each packet is just sent twice (`-k 1 -n 2`). Measured 2026-12-05
+(SETUP_LOG.md): GS → robot loses ~21% of packets while the robot transmits
+video, because the robot's radio can't receive while it transmits. That is
+why controller frames go every 20 ms and the robot stops only after a timeout.
 
 ---
 

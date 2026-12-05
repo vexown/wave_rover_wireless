@@ -1,0 +1,21 @@
+# Xbox 360 controller -> robot, on the ground station (RPi5). See INSTALL.md §3.6.
+# Runs control/controller_tx.py straight from the repo clone, so a git pull updates it
+# (then: sudo systemctl restart controller-tx).
+# Deploy: sudo install -m644 control/controller-tx.service /etc/systemd/system/ then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now controller-tx
+
+[Unit]
+Description=Xbox 360 controller frames to the robot over the wfb-ng tunnel
+# Soft ordering only: the script retries until the tunnel is up.
+After=wifibroadcast@gs.service
+StartLimitIntervalSec=0
+
+[Service]
+# blankmcu is in the input group, which may read /dev/input/js0
+User=blankmcu
+ExecStart=/usr/bin/python3 /home/blankmcu/wave_rover_wireless/control/controller_tx.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
