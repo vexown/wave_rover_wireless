@@ -101,6 +101,11 @@ ROBOT (RPi4B / drone profile)                  GROUND (RPi5 / gs profile)
   on the RPi5, frames every 20 ms over the tunnel (`controller-tx.service`,
   INSTALL §3.6), RPi4B bridge relays them to the ESP32 and stops the robot
   0.3 s after they stop. Smooth driving on the bench, no timeouts in 90 s. ✅
+- [x] **14. Robot's GPS on a map on the GS** — **WORKS 2026-12-10**: the
+  robot's NMEA over the tunnel (UDP 5801) to `gpsd` on the GS (INSTALL §3.7);
+  FoxtrotGPS with self-rendered offline OSM tiles of Poland (INSTALL §3.8,
+  §9). Position seen outdoors 2026-12-06 and 2026-12-08. ⏳ Satellite count
+  in FoxtrotGPS with a fix not seen yet.
 - [x] **12. RPi4B "won't boot" → root-caused: SD controller stalls under load.**
   Not corruption (fsck clean) — the dying card froze ~90 s into boot under
   concurrent I/O. **Rescued (ddrescue, 100%) + cloned to a fresh 32 GB card**
@@ -149,6 +154,42 @@ Refs: [manual](https://manuals.plus/ae/1005007098141054) ·
 ---
 
 ## Journal
+
+### 2026-12-06 … 2026-12-10 — Robot's GPS on the GS: gpsd + FoxtrotGPS with an offline map of Poland
+
+- **Path:** the robot's `gps_parser_node` (wave_rover_pi) forwards the
+  module's NMEA lines unchanged by UDP to `10.5.0.1:5801`; `gpsd` on the GS
+  reads `udp://0.0.0.0:5801` and serves map programs on port 2947
+  (INSTALL §3.7). FoxtrotGPS showed the robot's position outdoors on
+  2026-12-06 (with OSM tiles fetched online).
+- **Satellite count:** FoxtrotGPS showed 0 satellites and no HDOP with GGA
+  and RMC forwarded, and still 0 with GSA added (outdoors 2026-12-08, while
+  the robot logged a fix with 7–9 satellites). A second `gpsd` on the GS fed
+  made-up NMEA: without GSV it sends no SKY report at all, with GSV it does
+  (count, DOPs; "used" flags from GSA). The robot forwards GSV since
+  wave_rover_pi `5e7df45`; SKY reports reach the GS. Not yet seen in
+  FoxtrotGPS with a fix.
+- **`gpsd.socket` failed at every boot:** `Failed to create listening socket
+  ([::1]:2947): Cannot assign requested address`, result `resources`, so
+  no `gpsd` after a reboot (it had worked only because it was installed on a
+  running system). Fixed with `FreeBind=true` in a drop-in; came up clean
+  after a GS reboot.
+- **Map tiles:** tile.openstreetmap.org's usage policy forbids bulk and
+  offline downloading. FoxtrotGPS's Google entries gave tiles only up to
+  zoom 7 (empty files from zoom 8). Navit 0.5.6 was tried first: a vector map
+  of all of Poland made on the Pi 5 with `maptool` (2.1 GB extract → 1.8 GB
+  map, 64 min), connected to `gpsd` and showed the position, but it has no
+  touch zoom and is hard to use on the handheld. Removed again.
+- **Own raster tiles instead** (INSTALL §9): PostGIS + osm2pgsql +
+  openstreetmap-carto 5.7.0 (Ubuntu package) on the PC. Poland import 20 min,
+  database 16 GB with the water data. The package lacks the style's
+  `patterns/` folder (13 SVGs, fetched from upstream tag v5.7.0) and its font
+  folder, and 5 fallback fonts are not packaged; `map/render_tiles.py` fills
+  those gaps. First test: a 10 × 10 km area at zoom 0–17, 6,037 tiles in
+  92 s, shown offline in FoxtrotGPS; outside the rendered area it shows white
+  squares. Then all of Poland at zoom 0–14 (277,504 tiles, 15 min on 24
+  cores) plus a 20 × 20 km area at zoom 15–17: 298,901 tiles, 2.5 GB,
+  `rsync` to the GS in 7.5 min (3.2 GB on its card).
 
 ### 2026-12-05 (evening) — Xbox controller moved to the GS, driving over the tunnel
 

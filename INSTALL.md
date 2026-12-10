@@ -550,6 +550,86 @@ journalctl -u controller-tx -f    # "controller connected", "sending to the robo
 The service runs the script from the repo clone, so after a `git pull` only
 `sudo systemctl restart controller-tx` is needed.
 
+### 3.7 Robot's GPS position on the GS (`gpsd`) ✅ *(verified — RPi5 → RPi4B GNSS module, 2026-12-08)*
+
+The robot reads its GNSS module and sends the NMEA sentences GGA, RMC, GSA and
+GSV by UDP over the wfb tunnel to the GS, `10.5.0.1:5801` (wave_rover_pi
+repo, `PI_SETUP.md` §4, `gps_parser_node`). On the GS, `gpsd` receives them
+and serves the position to map programs (§3.8) on its standard port 2947.
+
+```bash
+sudo apt install -y gpsd gpsd-clients
+sudo sed -i 's|^DEVICES=.*|DEVICES="udp://0.0.0.0:5801"|' /etc/default/gpsd
+sudo mkdir -p /etc/systemd/system/gpsd.socket.d
+printf '[Socket]\nFreeBind=true\n' | sudo tee /etc/systemd/system/gpsd.socket.d/freebind.conf
+sudo systemctl daemon-reload && sudo systemctl restart gpsd.socket
+```
+
+- **`0.0.0.0`, not `10.5.0.1`:** the tunnel interface `gs-wfb` exists only
+  once wfb-ng is up. Binding a UDP socket to `10.5.0.1` before that fails;
+  `0.0.0.0` (every interface) does not. It also means anything that reaches
+  the GS on another network (its WiFi) and sends to UDP 5801 shows up as the
+  robot's position.
+- **`gpsd` starts on demand:** Pi OS enables `gpsd.socket`, which listens on
+  `127.0.0.1:2947` and `[::1]:2947` and starts `gpsd.service` when the first
+  client connects.
+- **`FreeBind=true`:** without it, `gpsd.socket` fails at boot with
+  `Failed to create listening socket ([::1]:2947): Cannot assign requested
+  address` (the IPv6 loopback address is not configured yet at that point),
+  and no client ever gets a position. `man systemd.socket`: FreeBind lets a
+  socket listen "on specific IP addresses before those IP addresses are
+  successfully configured on a network interface".
+
+Check (robot on, link up):
+
+```bash
+systemctl is-active gpsd.socket      # active, also after a reboot
+gpspipe -w -n 12                     # DEVICE "udp://0.0.0.0:5801" with "driver":"NMEA0183",
+                                     # then TPV (position) and SKY (satellites) reports
+gpspipe -r -n 10                     # the raw sentences: $GNRMC, $GNGGA, $GNGSA, $GPGSV, ...
+```
+
+TPV `"mode":1` means no fix (indoors). `gpsd` sends SKY reports (satellite
+count, DOPs) only when it gets GSV sentences; it takes the satellites in use
+from GSA.
+
+### 3.8 Offline map: FoxtrotGPS with our own tiles ✅ *(verified — RPi5, 2026-12-10)*
+
+FoxtrotGPS shows map tiles (256-pixel pictures, one per square of a fixed
+grid) and the position from `gpsd` (§3.7). It keeps the tiles of each map
+source as `<cache dir>/<zoom>/<x>/<y>.png`; with "Auto download map tiles"
+off it shows only the tiles already there. The tiles come from a PC (§9):
+the OSM tile servers' usage policy does not allow bulk or offline
+downloading (https://operations.osmfoundation.org/policies/tiles/), and in
+the field there is no internet.
+
+```bash
+sudo apt install -y foxtrotgps
+mkdir -p ~/Maps/Offline
+# on the PC, after rendering (§9):
+rsync -a ~/osm-tiles/offline/ <user>@<gs-host>:Maps/Offline/
+```
+
+In FoxtrotGPS: **Configuration** → page **[3/3]** → **Map Types** →
+**New...**, all fields filled:
+
+| Field | Value |
+|---|---|
+| Name | `Offline` |
+| URI | `http://127.0.0.1:9/%d/%d/%d.png` — FoxtrotGPS needs a URI with three `%d`; this one points at a closed local port, so a download attempt fails at once and goes nowhere |
+| Cache Dir | `/home/<user>/Maps/Offline` (full path) |
+| xyz instead of zxy | unticked |
+
+Then pick **Offline** under **Current Map** and untick **Auto download map
+tiles**. Check: `gsettings get org.foxtrotgps repos` lists
+`'Offline|http://127.0.0.1:9/%d/%d/%d.png|/home/<user>/Maps/Offline|0'`,
+`gsettings get org.foxtrotgps auto-download` gives `false`.
+
+Where no tile was rendered, FoxtrotGPS shows a white square. The tiles of §9
+(all of Poland up to zoom 14, one 20 × 20 km area up to zoom 17) are 298,901
+files, 3.2 GB on the card. FoxtrotGPS's GPS display (satellite count, HDOP)
+with a fix: ⏳ not seen yet.
+
 ## 4. Pairing the link (keys + channel) ✅ *(verified)*
 
 Already covered inline above, but the rules in one place:
@@ -870,3 +950,101 @@ via a loop device, `losetup -fP`):
 > is in the SETUP_LOG journal for that date. **Long-term:** use a
 > **high-endurance** card (SanDisk High Endurance / Samsung PRO Endurance) —
 > built for the dashcam-style power-cut abuse a robot inflicts.
+
+
+## 9. Render the offline map tiles (on a PC) ✅ *(verified — Ubuntu 24.04 PC, 24 cores, 31 GB RAM, 2026-12-10)*
+
+The tiles for §3.8, drawn from OpenStreetMap data with the standard OSM map
+style (openstreetmap-carto), the same look as openstreetmap.org. A one-time
+setup, then [`map/render_tiles.py`](map/render_tiles.py) draws any area.
+The OSM data is © OpenStreetMap contributors, under the ODbL.
+
+**1. Packages** (Ubuntu 24.04):
+
+```bash
+sudo apt install postgresql postgis osm2pgsql openstreetmap-carto python3-mapnik python3-psycopg2
+```
+
+The style package asks two questions: database name → keep **`gis`**;
+download the data files now → **No** (they are loaded into the database,
+which does not exist yet; step 4 does it).
+
+**2. Database:** a PostgreSQL user named like your login (so no password is
+needed), the database `gis`, and the two extensions the style needs.
+
+```bash
+sudo -u postgres createuser "$USER"
+sudo -u postgres createdb -E UTF8 -O "$USER" gis
+sudo -u postgres psql -d gis -c 'CREATE EXTENSION postgis;' -c 'CREATE EXTENSION hstore;'
+```
+
+**3. OSM data and import.** The Poland extract from Geofabrik (2.1 GB,
+updated daily), then `osm2pgsql` with the style's own settings files.
+`--slim --drop` keeps the import's temporary data on disk instead of in
+RAM and deletes it afterwards (to update the map, import a newer extract
+the same way). `-C 12000`: 12 GB node cache (pragmatic, of 31 GB RAM).
+
+```bash
+mkdir -p ~/osm-tiles && cd ~/osm-tiles
+wget https://download.geofabrik.de/europe/poland/poland-latest.osm.pbf \
+     https://download.geofabrik.de/europe/poland/poland-latest.osm.pbf.md5
+md5sum -c poland-latest.osm.pbf.md5
+S=/usr/share/openstreetmap-carto-common
+osm2pgsql -d gis --create --slim --drop -G --hstore \
+    --style $S/openstreetmap-carto.style --tag-transform-script $S/openstreetmap-carto.lua \
+    -C 12000 --number-processes 8 poland-latest.osm.pbf
+psql -d gis -f $S/indexes.sql
+```
+
+Measured: 20 min import + 1 min indexes, database 14 GB.
+
+**4. Coastline and water data** (≈1 GB download from osmdata.openstreetmap.de
+and Natural Earth, loaded into `gis`; 3 min, database then 16 GB):
+
+```bash
+S=/usr/share/openstreetmap-carto-common
+python3 $S/get-external-data.py -c $S/external-data.yml -D ~/osm-tiles/external-data -d gis
+```
+
+**5. Pattern images.** The style uses 13 SVG patterns (hatching and symbols
+for cemeteries, orchards, military areas, ...) that the Ubuntu package does
+not ship. They come from the upstream project at the same version, tag
+`v5.7.0`, folder `patterns/`:
+
+```bash
+mkdir -p ~/osm-tiles/carto-patterns && cd ~/osm-tiles/carto-patterns
+for f in allotments danger_red_hatch dog_park grave_yard_christian grave_yard_generic \
+         grave_yard_jewish grave_yard_muslim grey_vertical_hatch intermittent_water \
+         military_red_hatch orchard plant_nursery vineyard; do
+  curl -fsSO https://raw.githubusercontent.com/gravitystorm/openstreetmap-carto/v5.7.0/patterns/$f.svg || echo "FAILED $f"
+done
+ls | wc -l    # 13
+```
+
+`render_tiles.py` also covers the package's other two gaps: the style's
+font folder does not exist (it uses the installed system fonts instead) and
+five fallback fonts for scripts Polish data does not use are not packaged
+(it removes them from the style).
+
+**6. Render.** Areas are given as west, south, east, north in degrees.
+All of Poland up to zoom 14 (towns, villages, roads, forests), then full
+detail (zoom 15–17: streets, houses, house numbers) only where the robot
+drives; Poland at zoom 17 would be 17 million files, more than the GS card's
+15.4 million inodes.
+
+```bash
+cd ~/wave_rover_wireless
+map/render_tiles.py ~/osm-tiles/offline 14.07 49.0 24.15 54.9 0 14     # Poland: 277,504 tiles, 15 min
+map/render_tiles.py ~/osm-tiles/offline W S E N 15 17                  # a detail area
+```
+
+A 20 × 20 km detail area is the centre ± 0.0898° latitude and
+± 0.0898°/cos(latitude) longitude (≈ ± 0.146° in Poland): about 20,000
+tiles, about a minute. The script uses all cores unless given `--procs N`,
+skips tiles that already exist (an interrupted run continues when started
+again), and prints its progress every 5 %. Then copy the tiles to the GS
+(§3.8, `rsync`, which copies only new files).
+
+Rendering the same area twice does not give byte-identical tiles: Mapnik
+places some labels differently from run to run (a station named
+"Warszawa Ochota" in one run, "Warszawa Ochota WKD" in the next).

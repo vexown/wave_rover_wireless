@@ -21,6 +21,8 @@ fpv/                     our scripts: cam.sh (air), play.sh (GS),
                          fpv-cam.service (autostart), camera setup recipe
 control/                 controller_tx.py + controller-tx.service (GS):
                          Xbox controller -> robot over the wfb tunnel
+map/                     render_tiles.py (PC): offline OSM map tiles for
+                         FoxtrotGPS on the GS
 docs/hardware/           BL-M8812EU2 module photos/datasheet screenshots
 third_party/wfb-ng/      vendored wfb-ng source (built on both Pis) — VENDOR.md
 third_party/rtl8812eu/   vendored RTL8812EU driver (dkms, both Pis) — VENDOR.md

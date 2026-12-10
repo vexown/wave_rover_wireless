@@ -233,7 +233,7 @@ FEC, so any antenna hearing a fragment saves it: cheap spatial diversity.
 |---|---|---|
 | 0 | video (UDP 5602 → 5600) | the FPV feed |
 | 16 | mavlink | idle (no flight controller — future rover telemetry?) |
-| 32 | tunnel (`wfb_tun`) | IP tunnel: GS `10.5.0.1` ↔ robot `10.5.0.2`; carries the Xbox controller frames GS → robot (UDP 5800, INSTALL §3.6) |
+| 32 | tunnel (`wfb_tun`) | IP tunnel: GS `10.5.0.1` ↔ robot `10.5.0.2`; carries the Xbox controller frames GS → robot (UDP 5800, INSTALL §3.6) and the GPS sentences robot → GS (UDP 5801, INSTALL §3.7) |
 
 Same channel, same key, same radio; the port byte in the "MAC address" keeps
 them apart. The tunnel is a general bidirectional IP path over the wfb link:
