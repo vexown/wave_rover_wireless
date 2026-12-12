@@ -650,6 +650,44 @@ Where no tile was rendered, FoxtrotGPS shows a white square. The tiles of §9
 files, 3.2 GB on the card. FoxtrotGPS's GPS display (satellite count, HDOP)
 with a fix: ⏳ not seen yet.
 
+### 3.9 USB current limit with the UPS power supply ✅ *(verified — RPi5, 2026-12-12)*
+
+The handheld runs on a Waveshare UPS Module 3S: its 5 V output (rated 5 A) goes
+straight into the Pi's USB-C. The UPS does not announce itself over USB-PD, so
+the Pi cannot tell it is a strong supply and keeps its USB ports at the low
+current limit. The Raspberry Pi documentation (Raspberry Pi hardware page,
+"Power supply" → "Typical power requirements") gives 600 mA in total for all
+USB devices with such a supply, against 1.6 A with a 5 A supply. The screen's
+power and touch cables and the Xbox receiver are on the Pi's USB (the radio's
+USB is data only, §1), and together they trip the low limit.
+
+Symptom without this step: every few seconds the whole screen goes black and
+the Xbox receiver drops off USB and comes back blinking (`dmesg`:
+`usb 3-2: USB disconnect`), which ends `controller_tx.py`'s and `game.py`'s
+connection to the controller each time.
+
+Tell the Pi the supply can deliver the higher limit:
+
+```bash
+bootfs unlock
+printf "\n# UPS Module 3S gives 5V 5A without USB-PD: allow the higher USB current limit (screen + receiver)\nusb_max_current_enable=1\n" | sudo tee -a /boot/firmware/config.txt
+bootfs lock
+sudo reboot
+```
+
+Check after the reboot:
+
+```bash
+od -An -tu4 --endian=big /proc/device-tree/chosen/power/usb_max_current_enable   # 1
+od -An -tu4 --endian=big /proc/device-tree/chosen/power/usb_over_current_detected  # 0
+vcgencmd get_throttled                         # throttled=0x0 (no under-voltage)
+dmesg | grep -c "USB disconnect"               # 0 after minutes of use
+```
+
+Measured 2026-12-12: before, 13 receiver drops in 3 minutes of play and the
+boot-time over-current flag set; after, no drops in 6 minutes of `play.sh`
+plus a whole game, no under-voltage, 4.9-5.0 V at the Pi's input.
+
 ## 4. Pairing the link (keys + channel) ✅ *(verified)*
 
 Already covered inline above, but the rules in one place:
