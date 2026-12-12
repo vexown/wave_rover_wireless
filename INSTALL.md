@@ -550,6 +550,21 @@ journalctl -u controller-tx -f    # "controller connected", "sending to the robo
 The service runs the script from the repo clone, so after a `git pull` only
 `sudo systemctl restart controller-tx` is needed.
 
+**Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(verified on
+the robot, 2026-12-12)*. The operator's side of the kids' game: hold BACK +
+press START ("pass") and the robot draws the next digit of the padlock
+code with its RoArm-M3 arm; hold BACK + press GUIDE ("redraw") draws the last
+one again. It reads the same controller as `controller_tx.py` (both can read
+`js0` at once) and sends each request to the same robot address and port,
+repeated for 1 s; how the request travels on and why is in the script's
+header. BACK/START/GUIDE numbers measured 2026-12-12 under `xpad`. Run it by
+hand on the GS, with the code as its argument (it is not stored anywhere):
+
+```bash
+cd ~/wave_rover_wireless && git pull
+python3 control/game.py 1538      # "controller connected", then one line per press
+```
+
 ### 3.7 Robot's GPS position on the GS (`gpsd`) ✅ *(verified — RPi5 → RPi4B GNSS module, 2026-12-08)*
 
 The robot reads its GNSS module and sends the NMEA sentences GGA, RMC, GSA and
