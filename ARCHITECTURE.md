@@ -303,6 +303,12 @@ udpsrc :5600 → rtpjitterbuffer(50ms) → depay → parse → avdec_h264 → co
   (The RPi4 is the opposite: HW encode + HW decode, but a weaker CPU.)
 - **`sync=false` on the sink**: same principle as the air side — render the
   newest frame immediately, never wait for a presentation clock.
+- **`control/game.py`** uses the same pipeline, but ends in
+  `videoconvert ! videoscale` to RGB at screen size and an `appsink` that
+  keeps only the newest frame (`max-buffers=1 drop=true`); the script draws
+  the frames with pygame and puts text on top. Measured 2026-12-12 on the
+  GS (1024×600 screen): 30 fps, ~3.5 ms per frame in Python, no frames
+  dropped, no difference in delay to `play.sh` by eye.
 
 ---
 

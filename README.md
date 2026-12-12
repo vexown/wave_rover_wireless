@@ -21,8 +21,9 @@ fpv/                     our scripts: cam.sh (air), play.sh (GS),
                          fpv-cam.service (autostart), camera setup recipe
 control/                 controller_tx.py + controller-tx.service (GS):
                          Xbox controller -> robot over the wfb tunnel;
-                         game.py (GS): treasure hunt, operator buttons ->
-                         the robot's arm draws padlock digits
+                         game.py (GS): treasure hunt screen (video + text)
+                         and operator buttons -> the robot's arm draws
+                         padlock digits
 map/                     render_tiles.py (PC): offline OSM map tiles for
                          FoxtrotGPS on the GS
 docs/hardware/           BL-M8812EU2 module photos/datasheet screenshots
