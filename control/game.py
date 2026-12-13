@@ -96,7 +96,7 @@ import pygame
 CHALLENGES = {
     1: "Pokaż robotowi kciuk w górę!",
     2: "Zrób rogi renifera!",
-    3: "Przybij piątkę robotowi!",
+    3: "Pokaż robotowi znak V!",
     4: "Otwórz szeroko buzię: ho ho ho!",
 }
 
