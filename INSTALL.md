@@ -550,33 +550,56 @@ journalctl -u controller-tx -f    # "controller connected", "sending to the robo
 The service runs the script from the repo clone, so after a `git pull` only
 `sudo systemctl restart controller-tx` is needed.
 
-**Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(screen and
-buttons verified on the robot, 2026-12-12; station markers not yet)*.
+**Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(screen,
+buttons and station markers verified on the robot, 2026-12-12/13; hand signs
+not yet)*.
 The kids' game on the GS screen: the robot's video full screen with Polish
 text telling them what to do next. 4 stations carry ArUco markers
 (DICT_4X4_50, IDs 1-4, 5 cm); when the camera sees one, the screen shows its
-challenge. The operator holds BACK + presses START ("pass") and the robot
-draws that station's digit of the padlock code with its RoArm-M3 arm; hold
-BACK + press GUIDE ("redraw") draws the last one again.
+challenge. Stations 1 and 3 are won by showing a hand sign to the camera
+(MediaPipe's Gesture Recognizer); every station can be won by the operator:
+hold BACK + press START ("pass"). Either way the robot draws that station's
+digit of the padlock code with its RoArm-M3 arm; hold BACK + press GUIDE
+("redraw") draws the last one again.
 It reads the same controller as `controller_tx.py` (both can read `js0` at
 once) and sends each request to the same robot address and port, repeated
 for 1 s; how the request travels on, the screen texts and why is in the
 script's header. BACK/START/GUIDE numbers measured 2026-12-12 under `xpad`.
 It uses `play.sh`'s pipeline (§5.2 of ARCHITECTURE.md) and the same UDP port,
 so stop `play.sh` first. Needs what `play.sh` needs, pygame and the Python
-GStreamer bindings (both already on Pi OS), and OpenCV with its ArUco module:
+GStreamer bindings (both already on Pi OS), OpenCV with its ArUco module, and
+MediaPipe with its hand sign model:
 
 ```bash
 sudo apt install -y python3-opencv
 python3 -c "import cv2; print(cv2.__version__, hasattr(cv2, 'aruco'))"   # 4.6.0 True on bookworm
+
+# MediaPipe in a venv (pip may not install into Pi OS's Python), seeing the system's packages
+python3 -m venv --system-site-packages ~/game-venv
+~/game-venv/bin/pip install --no-deps mediapipe==1.3.0
+~/game-venv/bin/pip install "absl-py~=2.3" "flatbuffers~=25.9"
+mkdir -p ~/models && wget -O ~/models/gesture_recognizer.task \
+  https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task
 ```
 
-Run it by hand on the GS, with the code as its argument (it is not stored
-anywhere):
+- **`--no-deps`:** MediaPipe's package asks for `opencv-contrib-python`, a
+  newer OpenCV from pip. In the venv it would hide the apt OpenCV 4.6, whose
+  ArUco functions `game.py` calls (newer OpenCV renamed them). The two
+  packages added by hand are what its vision part needs to import; the rest
+  of its list (matplotlib, sounddevice, `certifi`, already on Pi OS) is for
+  drawing helpers, audio and downloads. Checked 2026-12-13: cv2 4.6.0, numpy
+  1.24.2 (both apt), mediapipe 1.3.0, the Gesture Recognizer loads.
+- **1.3.0:** the MediaPipe 1.x releases have Linux aarch64 wheels (glibc 2.28
+  or newer; bookworm has 2.36); 1.3.0 is the version tested.
+- **The model:** Google publishes the Gesture Recognizer only as float16
+  (8.4 MB); `game.py` reads it from `~/models/`.
+
+Run it by hand on the GS with the venv's Python, with the code as its
+argument (it is not stored anywhere):
 
 ```bash
 cd ~/wave_rover_wireless && git pull
-python3 control/game.py 1538      # "controller connected", "video arriving", one line per station seen and per press
+~/game-venv/bin/python3 control/game.py 1538   # "controller connected", "video arriving", one line per station seen, sign held and press
 ```
 
 ### 3.7 Robot's GPS position on the GS (`gpsd`) ✅ *(verified — RPi5 → RPi4B GNSS module, 2026-12-08)*

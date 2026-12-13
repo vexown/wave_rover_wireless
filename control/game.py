@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-Treasure hunt game on the ground station: the game screen, the stations' markers and the
-operator's buttons.
+Treasure hunt game on the ground station: the game screen, the stations' markers, the kids'
+hand signs and the operator's buttons.
 
 The kids drive the robot to 4 stations, in any order, watching the robot's video on the
 ground station's screen (or carry a station to the robot). Each station carries an ArUco
 marker; when the camera sees it, the screen shows that station's challenge. When the kids
-win it, the operator presses "pass" and the robot's RoArm-M3 arm draws that station's digit
-of the padlock code in the air. The kids write it into box number N on their card (station N
+win it (the script sees the station's hand sign, or the operator presses "pass"), the
+robot's RoArm-M3 arm draws that station's digit of the padlock code in the air. The kids write it into box number N on their card (station N
 = box N = the code's N-th digit). After all 4 they know the whole code and can open the padlock.
 
-Usage:   python3 game.py <code>        e.g.  python3 game.py 1538
+Usage:   ~/game-venv/bin/python3 game.py <code>        e.g.  ... game.py 1538
+(the venv with MediaPipe, INSTALL.md §3.6)
 The code is only given here, never stored, so it can change without touching the repo.
 Stop play.sh first: both receive the video on UDP 5600. Esc or q on a keyboard attached to
 the ground station, or Ctrl+C in the terminal, ends the game.
@@ -33,7 +34,14 @@ are drawn by this script) with Polish text at the top and the score in the botto
     no video from the robot                   Czekam na obraz z robota…          (as above)
 
 A station's challenge stays on the screen when its marker leaves the picture (the kids look
-at the robot, not at the station, while they do it), until pass or another station is seen.
+at the robot, not at the station, while they do it), until it is won or another station is seen.
+
+Hand signs: for the stations in SIGN_FOR_STATION, the challenge is won by itself when a kid
+shows that station's sign to the camera and holds it for about a second (SignReader, rules at
+SIGN_HOLD_TIME). MediaPipe's Gesture Recognizer names the sign. Signs are only read while such
+a challenge is on the screen: reading them costs processor time, and without it the video
+keeps a higher frame rate while the kids drive. The other stations, and any station when a
+sign is not read, are won with the pass button.
 
 Buttons on the Xbox controller (the same one the kids drive with; it can be read by
 controller_tx.py and by this script at the same time):
@@ -67,7 +75,8 @@ digit, or when it finished: the screen follows LOCKOUT_TIME instead. If the arm 
 (e.g. the radio link was down), wait out the lockout and press redraw.
 
 Run by hand over ssh (INSTALL.md §3.6). The terminal shows the operator's details (request
-numbers, stations seen, ignored presses); the screen shows only what the kids need.
+numbers, stations seen, signs held, ignored presses, and every STATS_INTERVAL the video and
+sign reading rates); the screen shows only what the kids need.
 """
 
 import collections
@@ -78,6 +87,7 @@ import select
 import socket
 import struct
 import sys
+import threading
 import time
 
 os.environ.setdefault("DISPLAY", ":0")  # the ground station's screen, as in play.sh; set before pygame starts
@@ -86,6 +96,9 @@ import cv2
 import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst
+import mediapipe as mp
+from mediapipe.tasks import python as mp_tasks
+from mediapipe.tasks.python import vision as mp_vision
 import numpy as np
 import pygame
 
@@ -118,6 +131,30 @@ CONFIRM_HITS = 5
 # How long "Ta stacja jest już zaliczona!" stays after the done station's marker was last seen.
 # Pragmatic guess: long enough to read it; check at the rehearsal.
 DONE_TEXT_TIME = 3.0        # s
+
+# Hand signs: the stations won by a sign, and the sign's name as MediaPipe's Gesture Recognizer
+# gives it (its built-in signs: Thumb_Up, Thumb_Down, Open_Palm, Closed_Fist, Victory,
+# Pointing_Up, ILoveYou, and None for a hand showing none of them). Chosen by a test with the
+# robot's camera 2026-12-13: Thumb_Up and Victory were read well; Open_Palm only with the hand
+# far from the lens, Closed_Fist mostly read as None or Thumb_Down.
+SIGN_FOR_STATION = {
+    1: "Thumb_Up",
+    3: "Victory",
+}
+GESTURE_MODEL = os.path.expanduser("~/models/gesture_recognizer.task")  # INSTALL.md §3.6
+
+# A sign counts as held when, over the last SIGN_HOLD_TIME, it was in at least SIGN_HOLD_SHARE
+# of the readings, and there were at least SIGN_MIN_READINGS of them. In the test the reader
+# managed 12-20 readings a second and the name flickered between the sign and None while the
+# hand was held still. 1 s is the hold agreed for the game; 60% and 8 readings are pragmatic
+# guesses against the flicker and against a win from a few readings after a gap; check at the
+# rehearsal.
+SIGN_HOLD_TIME = 1.0        # s
+SIGN_HOLD_SHARE = 0.6
+SIGN_MIN_READINGS = 8
+
+# How often the terminal shows the video and sign reading rates. Pragmatic.
+STATS_INTERVAL = 30.0       # s
 
 CONTROLLER_DEV = "/dev/input/js0"   # created by the kernel's xpad driver while a controller is connected
 ROBOT_ADDR = ("10.5.0.2", 5800)     # robot end of the wfb-ng tunnel; the same port as controller_tx.py, the bridge tells the packets apart
@@ -155,9 +192,10 @@ WRITE_TIME = 15.0       # s
 # The driver board reads <seq> as an unsigned int and the bridge accepts up to 9 digits
 SEQ_LIMIT = 10 ** 9
 
-# Video: the same pipeline as fpv/play.sh up to the decoder, then split in two (tee):
+# Video: the same pipeline as fpv/play.sh up to the decoder, then split in three (tee):
 #   show   -> RGB at the size it is drawn            -> appsink "show"   (drawn with pygame)
 #   detect -> grey at the camera's full 1280x720     -> appsink "detect" (ArUco markers)
+#   signs  -> RGB at SIGN_FRAME_SIZE                 -> appsink "signs"  (hand signs, SignReader)
 # Each appsink, and the queue in front of it, keeps only the newest frame, so a slow moment
 # here never builds up delay and one branch never holds up the other.
 # Measured on the ground station (screen 1024x600): showing alone 30 fps, ~3.5 ms per frame to
@@ -169,7 +207,12 @@ VIDEO_PIPELINE = ('udpsrc port=5600 caps="application/x-rtp,media=video,encoding
                   "t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale "
                   "! video/x-raw,format=RGB,width={w},height={h} ! appsink name=show max-buffers=1 drop=true sync=false "
                   "t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert "
-                  "! video/x-raw,format=GRAY8 ! appsink name=detect max-buffers=1 drop=true sync=false")
+                  "! video/x-raw,format=GRAY8 ! appsink name=detect max-buffers=1 drop=true sync=false "
+                  "t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale "
+                  "! video/x-raw,format=RGB,width={sw},height={sh} ! appsink name=signs max-buffers=1 drop=true sync=false")
+# Frame size for the hand signs: the size of the 2026-12-13 test (half the camera's width and
+# height), where a recognition took 42-74 ms on average, at most ~100 ms.
+SIGN_FRAME_SIZE = (640, 360)
 VIDEO_ASPECT = (16, 9)      # the robot's camera sends 1280x720 (fpv/cam.sh)
 
 # "No video" is shown after this long without a frame. Frames come every 33 ms (30 fps);
@@ -239,8 +282,25 @@ class Game:
             self.on_screen = new[0]
             print(f"station {self.on_screen} seen: its challenge is on the screen", flush=True)
 
+    def wants_signs(self, now):
+        """True while the challenge on the screen is won by a hand sign: SignReader reads only then."""
+        return not self.is_busy(now) and self.on_screen in SIGN_FOR_STATION
+
+    def signs_held(self, signs, now):
+        """
+        React to the hand signs held right now (SignReader.held): when the challenge on the
+        screen is won by a sign (SIGN_FOR_STATION) and that sign is held, the challenge is won
+        as if the operator pressed pass. Another station's sign does not count.
+        """
+        if self.is_busy(now) or self.on_screen not in SIGN_FOR_STATION:
+            return
+        sign = SIGN_FOR_STATION[self.on_screen]
+        if sign in signs:
+            print(f"station {self.on_screen}: {sign} held", flush=True)
+            self.press("pass")
+
     def press(self, action):
-        """Handle a pass or redraw press: pick the digit and start sending it."""
+        """Handle a pass or redraw press (or a held sign, as pass): pick the digit and start sending it."""
         now = time.monotonic()
         if now < self.locked_until:
             print(f"{action} ignored: the arm may still be drawing ({math.ceil(self.locked_until - now)} s left)", flush=True)
@@ -352,10 +412,11 @@ class MarkerFilter:
         return {s for s in CHALLENGES if sum(s in frame for frame in self.window) >= CONFIRM_HITS}
 
 
-def gray_frame(sample):
+def frame_array(sample, channels):
     """
-    The grey frame in a GStreamer sample as a 2-D numpy array (a copy, so the buffer can be
-    released at once), or None when the buffer cannot be read.
+    The frame in a GStreamer sample as a numpy array: h x w for grey (channels 1), h x w x 3
+    for RGB (channels 3). A copy, so the buffer can be released at once. None when the buffer
+    cannot be read.
     """
     caps = sample.get_caps().get_structure(0)
     w, h = caps.get_value("width"), caps.get_value("height")
@@ -364,12 +425,109 @@ def gray_frame(sample):
     if not ok:
         return None
     try:
-        # A row in the buffer may be longer than w bytes (padding at its end), so the row
+        # A row in the buffer may be longer than w pixels (padding at its end), so the row
         # length comes from the buffer's size and the padding is cut off
         stride = len(info.data) // h
-        return np.frombuffer(info.data, dtype=np.uint8, count=stride * h).reshape(h, stride)[:, :w].copy()
+        rows = np.frombuffer(info.data, dtype=np.uint8, count=stride * h).reshape(h, stride)
+        frame = rows[:, :w * channels].copy()
     finally:
         buf.unmap(info)
+    return frame if channels == 1 else frame.reshape(h, w, channels)
+
+
+class SignReader:
+    """
+    Reads the kids' hand signs in its own thread, beside the main loop, so the video keeps its
+    frame rate: one reading takes 42-74 ms (test 2026-12-13), longer than a frame (33 ms).
+
+    In the thread, over and over, while reading is switched on (set_active):
+      1. Take the newest frame of the "signs" branch (waits up to 0.1 s for one).
+      2. MediaPipe's Gesture Recognizer finds up to 2 hands and names each hand's sign.
+      3. The reading (its time and the set of sign names) is kept for SIGN_HOLD_TIME.
+    Switched off, the thread only waits. Measured 2026-12-13 on the ground station: video at
+    25.5-27.2 fps while reading (10-16 readings a second), against ~29 fps without.
+    The thread spends its time in calls into MediaPipe's C library through ctypes.CDLL, and
+    Python releases its interpreter lock during such calls (Python docs, ctypes, "Loading
+    shared libraries"), so the main loop runs meanwhile.
+
+    held() tells the main loop which signs count as held. Example with SIGN_HOLD_TIME 1 s,
+    SIGN_HOLD_SHARE 0.6, SIGN_MIN_READINGS 8, and 15 readings in the last second:
+        Victory in 11 of them, None in 4    -> 11 >= 0.6 * 15 = 9: Victory is held
+        Victory in 7 of them                -> 7 < 9: not held (yet)
+        only 5 readings (just after a gap)  -> fewer than 8: nothing is held
+    """
+
+    def __init__(self, sink):
+        options = mp_vision.GestureRecognizerOptions(
+            base_options=mp_tasks.BaseOptions(model_asset_path=GESTURE_MODEL),
+            running_mode=mp_vision.RunningMode.VIDEO,   # follows a hand from frame to frame
+            num_hands=2)                                # 2-3 kids may show their hands at once
+        self.recognizer = mp_vision.GestureRecognizer.create_from_options(options)
+        self.sink = sink
+        self.lock = threading.Lock()        # guards readings, n_readings, busy_time
+        self.readings = collections.deque() # (time.monotonic() of the frame, frozenset of sign names), oldest first
+        self.n_readings = 0                 # since the last stats()
+        self.busy_time = 0.0                # s spent recognising since the last stats()
+        self.active = threading.Event()     # set: read signs; clear: only wait
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="signs", daemon=True)
+        self.thread.start()
+
+    def run(self):
+        last_ms = -1
+        while not self.stop.is_set():
+            if not self.active.wait(0.1):   # checks stop at least every 0.1 s
+                continue
+            sample = self.sink.emit("try-pull-sample", int(0.1 * Gst.SECOND))
+            if sample is None:
+                continue
+            rgb = frame_array(sample, 3)
+            if rgb is None:
+                continue
+            start = time.monotonic()
+            ms = max(int(start * 1000), last_ms + 1)    # VIDEO mode needs rising timestamps
+            last_ms = ms
+            result = self.recognizer.recognize_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
+            signs = frozenset(hand[0].category_name for hand in result.gestures if hand)
+            with self.lock:
+                self.readings.append((start, signs))
+                while self.readings[0][0] < start - SIGN_HOLD_TIME:
+                    self.readings.popleft()
+                self.n_readings += 1
+                self.busy_time += time.monotonic() - start
+
+    def set_active(self, is_active):
+        """Switch reading on or off (Game.wants_signs). Switching off forgets the readings, so a
+        sign shown for one challenge never counts towards the next one."""
+        if is_active:
+            self.active.set()
+        elif self.active.is_set():
+            self.active.clear()
+            with self.lock:
+                self.readings.clear()
+
+    def held(self, now):
+        """The set of sign names that count as held at now (see the class's example)."""
+        with self.lock:
+            recent = [signs for t, signs in self.readings if t >= now - SIGN_HOLD_TIME]
+        if len(recent) < SIGN_MIN_READINGS:
+            return set()
+        counts = collections.Counter(name for signs in recent for name in signs)
+        return {name for name, n in counts.items() if n >= SIGN_HOLD_SHARE * len(recent)}
+
+    def stats(self):
+        """(readings, seconds spent recognising) since the last call."""
+        with self.lock:
+            result = (self.n_readings, self.busy_time)
+            self.n_readings, self.busy_time = 0, 0.0
+        return result
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=1.0)
+        if self.thread.is_alive():  # a recognition is still running: closing would pull its model away
+            return
+        self.recognizer.close()
 
 
 class Controller:
@@ -488,31 +646,37 @@ class Screen:
 
 def main():
     """
-    1. Check the code, open the window and start the video pipeline.
+    1. Check the code, open the window, start the video pipeline and the sign reader's thread.
     2. Loop: look for markers in the newest grey frame, if there is a new one; wait up to
-       LOOP_TIMEOUT for a frame to show; read the controller; send a request copy when due;
-       draw the frame (or a black screen after NO_VIDEO_TIME without one) with the texts for
-       this moment.
+       LOOP_TIMEOUT for a frame to show; read the controller; act on held signs; send a
+       request copy when due; print the rates every STATS_INTERVAL; draw the frame (or a black
+       screen after NO_VIDEO_TIME without one) with the texts for this moment.
     """
     game = Game(parse_code(sys.argv[1:]))
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     print(f"game: code {game.code} ({len(game.code)} stations), requests to {ROBOT_ADDR[0]}:{ROBOT_ADDR[1]}", flush=True)
     print("hold BACK + press START = pass, hold BACK + press GUIDE = redraw", flush=True)
-    print(f"stations: ArUco 4x4_50 markers {sorted(CHALLENGES)}", flush=True)
+    print(f"stations: ArUco 4x4_50 markers {sorted(CHALLENGES)}, hand signs {SIGN_FOR_STATION}", flush=True)
+    if not os.path.isfile(GESTURE_MODEL):
+        sys.exit(f"no hand sign model at {GESTURE_MODEL} (INSTALL.md §3.6)")
 
     Gst.init(None)
     screen = Screen()
-    pipeline = Gst.parse_launch(VIDEO_PIPELINE.format(w=screen.video_size[0], h=screen.video_size[1]))
+    pipeline = Gst.parse_launch(VIDEO_PIPELINE.format(w=screen.video_size[0], h=screen.video_size[1],
+                                                      sw=SIGN_FRAME_SIZE[0], sh=SIGN_FRAME_SIZE[1]))
     show_sink = pipeline.get_by_name("show")
     detect_sink = pipeline.get_by_name("detect")
     if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
         sys.exit("video pipeline did not start")
+    signs = SignReader(pipeline.get_by_name("signs"))
 
     controller = Controller()
     markers = MarkerFilter()
     last_frame = -NO_VIDEO_TIME     # time.monotonic() of the last frame; starts as "no video"
     last_no_video_draw = 0.0
     is_video = None                 # for printing changes only
+    frames_shown = 0                # since the last stats line
+    stats_start = time.monotonic()
     try:
         while True:
             for event in pygame.event.get():
@@ -521,15 +685,25 @@ def main():
 
             sample = detect_sink.emit("try-pull-sample", 0)   # 0: do not wait, the show frame paces the loop
             if sample is not None:
-                gray = gray_frame(sample)
+                gray = frame_array(sample, 1)
                 if gray is not None: game.markers_seen(markers.update(gray), time.monotonic())
 
             sample = show_sink.emit("try-pull-sample", int(LOOP_TIMEOUT * Gst.SECOND))
             controller.poll(game)
+            now = time.monotonic()
+            signs.set_active(game.wants_signs(now))
+            game.signs_held(signs.held(now), now)
             game.send_due(sock)
 
-            now = time.monotonic()
+            if now - stats_start >= STATS_INTERVAL:
+                n, busy = signs.stats()
+                elapsed = now - stats_start
+                per_reading = f", {1000 * busy / n:.0f} ms each" if n else " (no sign challenge on the screen)"
+                print(f"video {frames_shown / elapsed:.1f} fps, hand signs {n / elapsed:.1f} readings/s{per_reading}", flush=True)
+                frames_shown, stats_start = 0, now
+
             if sample is not None:
+                frames_shown += 1
                 last_frame = now
                 screen.draw_frame(sample)
                 big, small = game.texts(now)
@@ -549,6 +723,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        signs.close()
         pipeline.set_state(Gst.State.NULL)
         pygame.quit()
 
