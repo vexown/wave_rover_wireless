@@ -551,13 +551,14 @@ The service runs the script from the repo clone, so after a `git pull` only
 `sudo systemctl restart controller-tx` is needed.
 
 **Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(screen,
-buttons and station markers verified on the robot, 2026-12-12/13; hand signs
-not yet)*.
+buttons, station markers and hand signs verified on the robot, 2026-12-12/13;
+poses and faces not yet)*.
 The kids' game on the GS screen: the robot's video full screen with Polish
 text telling them what to do next. 4 stations carry ArUco markers
 (DICT_4X4_50, IDs 1-4, 5 cm); when the camera sees one, the screen shows its
-challenge. Stations 1 and 3 are won by showing a hand sign to the camera
-(MediaPipe's Gesture Recognizer); every station can be won by the operator:
+challenge. Each station is won by showing its sign to the camera, read by
+MediaPipe: a hand sign (stations 1 and 3), a pose (2) or a face (4); every
+station can also be won by the operator:
 hold BACK + press START ("pass"). Either way the robot draws that station's
 digit of the padlock code with its RoArm-M3 arm; hold BACK + press GUIDE
 ("redraw") draws the last one again.
@@ -568,7 +569,7 @@ script's header. BACK/START/GUIDE numbers measured 2026-12-12 under `xpad`.
 It uses `play.sh`'s pipeline (§5.2 of ARCHITECTURE.md) and the same UDP port,
 so stop `play.sh` first. Needs what `play.sh` needs, pygame and the Python
 GStreamer bindings (both already on Pi OS), OpenCV with its ArUco module, and
-MediaPipe with its hand sign model:
+MediaPipe with its three models:
 
 ```bash
 sudo apt install -y python3-opencv
@@ -578,8 +579,12 @@ python3 -c "import cv2; print(cv2.__version__, hasattr(cv2, 'aruco'))"   # 4.6.0
 python3 -m venv --system-site-packages ~/game-venv
 ~/game-venv/bin/pip install --no-deps mediapipe==1.3.0
 ~/game-venv/bin/pip install "absl-py~=2.3" "flatbuffers~=25.9"
-mkdir -p ~/models && wget -O ~/models/gesture_recognizer.task \
-  https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task
+M=https://storage.googleapis.com/mediapipe-models
+mkdir -p ~/models && cd ~/models
+wget $M/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task
+wget $M/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+wget $M/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+cd -
 ```
 
 - **`--no-deps`:** MediaPipe's package asks for `opencv-contrib-python`, a
@@ -588,11 +593,14 @@ mkdir -p ~/models && wget -O ~/models/gesture_recognizer.task \
   packages added by hand are what its vision part needs to import; the rest
   of its list (matplotlib, sounddevice, `certifi`, already on Pi OS) is for
   drawing helpers, audio and downloads. Checked 2026-12-13: cv2 4.6.0, numpy
-  1.24.2 (both apt), mediapipe 1.3.0, the Gesture Recognizer loads.
+  1.24.2 (both apt), mediapipe 1.3.0, all three models load.
 - **1.3.0:** the MediaPipe 1.x releases have Linux aarch64 wheels (glibc 2.28
   or newer; bookworm has 2.36); 1.3.0 is the version tested.
-- **The model:** Google publishes the Gesture Recognizer only as float16
-  (8.4 MB); `game.py` reads it from `~/models/`.
+- **The models**, read by `game.py` from `~/models/`: the Gesture Recognizer
+  (hand signs, 8.4 MB; Google publishes it only as float16), the Pose
+  Landmarker "full" (body points, 9.4 MB; the middle of three sizes, "heavy"
+  is slower still) and the Face Landmarker (face points and expression
+  scores, 3.8 MB).
 
 Run it by hand on the GS with the venv's Python, with the code as its
 argument (it is not stored anywhere):

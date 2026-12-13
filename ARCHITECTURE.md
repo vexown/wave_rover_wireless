@@ -308,12 +308,15 @@ udpsrc :5600 → rtpjitterbuffer(50ms) → depay → parse → avdec_h264 → co
   the newest frame (`max-buffers=1 drop=true`, behind a one-frame leaky
   `queue`): RGB at screen size, which the script draws with pygame with text
   on top; grey at the camera's full 1280×720, in which OpenCV looks for the
-  stations' ArUco markers; and RGB at 640×360, in which MediaPipe's Gesture
-  Recognizer reads hand signs, only while a challenge won by a sign is on the
-  screen (reading them took the video from ~29 to 25.5–27 fps, 2026-12-13).
-  The hand signs are read in a thread of their own: one reading takes 42–74 ms on average (test 2026-12-13, ~100 ms at
-  most), longer than a frame, and MediaPipe's C library runs without Python's
-  interpreter lock, so the drawing goes on meanwhile. Measured on the GS (1024×600 screen): drawing
+  stations' ArUco markers; and RGB at 640×360, in which MediaPipe reads the
+  kids' signs: hand signs (Gesture Recognizer), body poses (Pose Landmarker)
+  or faces (Face Landmarker). Only the model the challenge on the screen needs
+  runs, and only while there is one (reading hand signs took the video from
+  ~29 to 25.5–27 fps, 2026-12-13). The signs are read in a thread of their
+  own: one reading takes ~26–75 ms on average depending on the model (tests
+  2026-12-13), longer than a frame for the slower ones, and MediaPipe's C
+  library runs without Python's interpreter lock, so the drawing goes on
+  meanwhile. Measured on the GS (1024×600 screen): drawing
   alone 30 fps, ~3.5 ms per frame in Python, no frames dropped, no
   difference in delay to `play.sh` by eye (2026-12-12); with marker
   detection ~29 fps, ~12 ms per detection on average (2026-12-13, the same

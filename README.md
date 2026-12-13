@@ -22,9 +22,9 @@ fpv/                     our scripts: cam.sh (air), play.sh (GS),
 control/                 controller_tx.py + controller-tx.service (GS):
                          Xbox controller -> robot over the wfb tunnel;
                          game.py (GS): treasure hunt screen (video + text),
-                         station markers (ArUco), hand signs (MediaPipe) and
-                         operator buttons -> the robot's arm draws padlock
-                         digits
+                         station markers (ArUco), kids' signs (MediaPipe:
+                         hand signs, poses, faces) and operator buttons ->
+                         the robot's arm draws padlock digits
 map/                     render_tiles.py (PC): offline OSM map tiles for
                          FoxtrotGPS on the GS
 docs/hardware/           BL-M8812EU2 module photos/datasheet screenshots

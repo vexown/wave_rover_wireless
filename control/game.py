@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Treasure hunt game on the ground station: the game screen, the stations' markers, the kids'
-hand signs and the operator's buttons.
+signs (hand signs, poses, faces) and the operator's buttons.
 
 The kids drive the robot to 4 stations, in any order, watching the robot's video on the
 ground station's screen (or carry a station to the robot). Each station carries an ArUco
 marker; when the camera sees it, the screen shows that station's challenge. When the kids
-win it (the script sees the station's hand sign, or the operator presses "pass"), the
+win it (the script sees the station's sign, or the operator presses "pass"), the
 robot's RoArm-M3 arm draws that station's digit of the padlock code in the air. The kids write it into box number N on their card (station N
 = box N = the code's N-th digit). After all 4 they know the whole code and can open the padlock.
 
@@ -36,12 +36,13 @@ are drawn by this script) with Polish text at the top and the score in the botto
 A station's challenge stays on the screen when its marker leaves the picture (the kids look
 at the robot, not at the station, while they do it), until it is won or another station is seen.
 
-Hand signs: for the stations in SIGN_FOR_STATION, the challenge is won by itself when a kid
-shows that station's sign to the camera and holds it for about a second (SignReader, rules at
-SIGN_HOLD_TIME). MediaPipe's Gesture Recognizer names the sign. Signs are only read while such
-a challenge is on the screen: reading them costs processor time, and without it the video
-keeps a higher frame rate while the kids drive. The other stations, and any station when a
-sign is not read, are won with the pass button.
+Signs: each station's challenge is won by itself when a kid shows the station's "sign" to the
+camera and holds it for about a second (SignReader, rules at SIGN_HOLD_TIME). A sign is what
+the challenge asks for: a hand sign (thumbs up, V), a body pose (reindeer antlers) or a face
+(mouth wide open). MediaPipe reads them, with one model for each kind (SIGN_KIND). Signs are
+only read while a challenge is on the screen, and only with the model it needs: reading costs
+processor time, and without it the video keeps a higher frame rate while the kids drive. When
+a sign is not read, the operator wins the challenge with the pass button.
 
 Buttons on the Xbox controller (the same one the kids drive with; it can be read by
 controller_tx.py and by this script at the same time):
@@ -132,26 +133,69 @@ CONFIRM_HITS = 5
 # Pragmatic guess: long enough to read it; check at the rehearsal.
 DONE_TEXT_TIME = 3.0        # s
 
-# Hand signs: the stations won by a sign, and the sign's name as MediaPipe's Gesture Recognizer
-# gives it (its built-in signs: Thumb_Up, Thumb_Down, Open_Palm, Closed_Fist, Victory,
-# Pointing_Up, ILoveYou, and None for a hand showing none of them). Chosen by a test with the
-# robot's camera 2026-12-13: Thumb_Up and Victory were read well; Open_Palm only with the hand
-# far from the lens, Closed_Fist mostly read as None or Thumb_Down.
+# Signs: the sign that wins each station, and which kind of reading finds it (SignReader):
+#   hand: the sign's name as MediaPipe's Gesture Recognizer gives it (its built-in signs:
+#         Thumb_Up, Thumb_Down, Open_Palm, Closed_Fist, Victory, Pointing_Up, ILoveYou, and
+#         None for a hand showing none of them). Chosen by a test with the robot's camera
+#         2026-12-13: Thumb_Up and Victory were read well; Open_Palm only with the hand far
+#         from the lens, Closed_Fist mostly read as None or Thumb_Down.
+#   pose: "Antlers", from the Pose Landmarker's body points (is_antlers)
+#   face: "MouthOpen", from the Face Landmarker's jawOpen score (is_mouth_open)
 SIGN_FOR_STATION = {
     1: "Thumb_Up",
+    2: "Antlers",
     3: "Victory",
+    4: "MouthOpen",
 }
-GESTURE_MODEL = os.path.expanduser("~/models/gesture_recognizer.task")  # INSTALL.md §3.6
+SIGN_KIND = {"Thumb_Up": "hand", "Victory": "hand", "Antlers": "pose", "MouthOpen": "face"}
 
-# A sign counts as held when, over the last SIGN_HOLD_TIME, it was in at least SIGN_HOLD_SHARE
-# of the readings, and there were at least SIGN_MIN_READINGS of them. In the test the reader
-# managed 12-20 readings a second and the name flickered between the sign and None while the
-# hand was held still. 1 s is the hold agreed for the game; 60% and 8 readings are pragmatic
-# guesses against the flicker and against a win from a few readings after a gap; check at the
-# rehearsal.
+# Model files (INSTALL.md §3.6). Pose: "full", the middle of Google's three sizes; ~75 ms per
+# reading in the test (2026-12-13), "heavy" would be slower still.
+MODELS = {
+    "hand": os.path.expanduser("~/models/gesture_recognizer.task"),
+    "pose": os.path.expanduser("~/models/pose_landmarker_full.task"),
+    "face": os.path.expanduser("~/models/face_landmarker.task"),
+}
+
+# Antlers: both hands on top of the head. Measured in shoulder widths (sw, the distance between
+# the shoulder points), so the rule fits kids and adults alike; y grows downwards in the picture:
+#     up   = (nose.y - wrist.y) / sw    both wrists: ANTLERS_UP_MIN <= up <= ANTLERS_UP_MAX
+#     side = |wrist.x - nose.x| / sw    both wrists: side <= ANTLERS_SIDE_MAX
+# and the nose, shoulders and wrists all visible (MediaPipe's visibility >= POSE_VISIBILITY_MIN).
+# Measured 2026-12-13, adult kneeling ~1 m from the robot, hands on the head with the fingers
+# spread: up +0.2..+0.8, side 0.4..0.6, visibility 0.93-1.00; hands down: up -1.9..-3.0.
+# The limits are pragmatic margins around that: up >= 0.1 keeps hands at the cheeks or chin out,
+# up <= 1.2 arms stretched straight up, side <= 1.2 arms spread wide (those three not yet
+# measured; check at the rehearsal).
+ANTLERS_UP_MIN = 0.1
+ANTLERS_UP_MAX = 1.2
+ANTLERS_SIDE_MAX = 1.2
+POSE_VISIBILITY_MIN = 0.5
+# MediaPipe's pose point numbers (its 33-point body model)
+NOSE, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_WRIST, RIGHT_WRIST = 0, 11, 12, 15, 16
+
+# Mouth open: MediaPipe's jawOpen score (0 closed .. 1 wide open). Measured 2026-12-13, adult
+# kneeling, three distances up to ~1 m: open 0.62-0.93, closed 0.00-0.17, a big smile 0.00-0.05.
+# 0.5 is a pragmatic line between the two.
+JAW_OPEN_MIN = 0.5
+
+# A sign counts as held when, over the last SIGN_HOLD_TIME:
+#   - the reader has been watching for at least SIGN_WATCH_TIME (its oldest reading in that
+#     time is at least that old), so a sign has to be held about a second however fast or slow
+#     the model is, and
+#   - the sign is in at least SIGN_HOLD_SHARE of the readings, and there are at least
+#     SIGN_MIN_READINGS of them.
+# Measured 2026-12-13: in the tests alone the readers managed 12-20 readings a second (hand),
+# ~12 (pose), ~28 (face); in the game, beside the video and the markers, the pose reader managed
+# only ~8 (120 ms each). The hand sign and the antlers flickered between yes and no while held.
+# 1 s is the hold agreed for the game. Readings older than 1 s are dropped, so the oldest one
+# left is up to one reading's time younger than 1 s: 0.8 s still counts readings of up to
+# ~200 ms. 60% is a pragmatic guess against the flicker. 3 readings: below that a share means
+# nothing (1 of 1 is 100%); a safety net for a very slow model. Check at the rehearsal.
 SIGN_HOLD_TIME = 1.0        # s
+SIGN_WATCH_TIME = 0.8       # s
 SIGN_HOLD_SHARE = 0.6
-SIGN_MIN_READINGS = 8
+SIGN_MIN_READINGS = 3
 
 # How often the terminal shows the video and sign reading rates. Pragmatic.
 STATS_INTERVAL = 30.0       # s
@@ -195,7 +239,7 @@ SEQ_LIMIT = 10 ** 9
 # Video: the same pipeline as fpv/play.sh up to the decoder, then split in three (tee):
 #   show   -> RGB at the size it is drawn            -> appsink "show"   (drawn with pygame)
 #   detect -> grey at the camera's full 1280x720     -> appsink "detect" (ArUco markers)
-#   signs  -> RGB at SIGN_FRAME_SIZE                 -> appsink "signs"  (hand signs, SignReader)
+#   signs  -> RGB at SIGN_FRAME_SIZE                 -> appsink "signs"  (signs, SignReader)
 # Each appsink, and the queue in front of it, keeps only the newest frame, so a slow moment
 # here never builds up delay and one branch never holds up the other.
 # Measured on the ground station (screen 1024x600): showing alone 30 fps, ~3.5 ms per frame to
@@ -210,8 +254,9 @@ VIDEO_PIPELINE = ('udpsrc port=5600 caps="application/x-rtp,media=video,encoding
                   "! video/x-raw,format=GRAY8 ! appsink name=detect max-buffers=1 drop=true sync=false "
                   "t. ! queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale "
                   "! video/x-raw,format=RGB,width={sw},height={sh} ! appsink name=signs max-buffers=1 drop=true sync=false")
-# Frame size for the hand signs: the size of the 2026-12-13 test (half the camera's width and
-# height), where a recognition took 42-74 ms on average, at most ~100 ms.
+# Frame size for the signs: the size of the 2026-12-13 tests (half the camera's width and
+# height), where a reading took on average 42-74 ms (hand, at most ~100 ms), ~75 ms (pose,
+# at most ~130 ms), ~26 ms (face).
 SIGN_FRAME_SIZE = (640, 360)
 VIDEO_ASPECT = (16, 9)      # the robot's camera sends 1280x720 (fpv/cam.sh)
 
@@ -282,13 +327,16 @@ class Game:
             self.on_screen = new[0]
             print(f"station {self.on_screen} seen: its challenge is on the screen", flush=True)
 
-    def wants_signs(self, now):
-        """True while the challenge on the screen is won by a hand sign: SignReader reads only then."""
-        return not self.is_busy(now) and self.on_screen in SIGN_FOR_STATION
+    def sign_kind(self, now):
+        """The kind of reading the challenge on the screen needs ("hand", "pose", "face"), or
+        None when there is nothing to read: SignReader reads only then, and only that kind."""
+        if self.is_busy(now) or self.on_screen not in SIGN_FOR_STATION:
+            return None
+        return SIGN_KIND[SIGN_FOR_STATION[self.on_screen]]
 
     def signs_held(self, signs, now):
         """
-        React to the hand signs held right now (SignReader.held): when the challenge on the
+        React to the signs held right now (SignReader.held): when the challenge on the
         screen is won by a sign (SIGN_FOR_STATION) and that sign is held, the challenge is won
         as if the operator pressed pass. Another station's sign does not count.
         """
@@ -435,36 +483,74 @@ def frame_array(sample, channels):
     return frame if channels == 1 else frame.reshape(h, w, channels)
 
 
+def is_antlers(points):
+    """
+    True when one person's pose points (MediaPipe's 33) show both hands on top of the head.
+    The rule and its numbers are at ANTLERS_UP_MIN. Example, shoulders 0.22 apart in the picture
+    (sw), nose at y 0.40, wrists at y 0.30 and 0.31, both 0.11 to the side of the nose:
+        up   = (0.40 - 0.30) / 0.22 = 0.45 and 0.41     (between 0.1 and 1.2)
+        side = 0.11 / 0.22 = 0.5                        (at most 1.2)       -> antlers
+    """
+    nose, wrists = points[NOSE], (points[LEFT_WRIST], points[RIGHT_WRIST])
+    shoulders = (points[LEFT_SHOULDER], points[RIGHT_SHOULDER])
+    if min(p.visibility for p in (nose, *shoulders, *wrists)) < POSE_VISIBILITY_MIN:
+        return False
+    sw = math.dist((shoulders[0].x, shoulders[0].y), (shoulders[1].x, shoulders[1].y))
+    if sw == 0.0:
+        return False
+    return all(ANTLERS_UP_MIN <= (nose.y - w.y) / sw <= ANTLERS_UP_MAX and abs(w.x - nose.x) / sw <= ANTLERS_SIDE_MAX
+               for w in wrists)
+
+
+def is_mouth_open(blendshapes):
+    """True when one face's blendshape scores (MediaPipe) show the mouth wide open (JAW_OPEN_MIN)."""
+    return any(c.category_name == "jawOpen" and c.score >= JAW_OPEN_MIN for c in blendshapes)
+
+
 class SignReader:
     """
-    Reads the kids' hand signs in its own thread, beside the main loop, so the video keeps its
-    frame rate: one reading takes 42-74 ms (test 2026-12-13), longer than a frame (33 ms).
+    Reads the kids' signs in its own thread, beside the main loop, so the video keeps its
+    frame rate: one reading takes up to ~75 ms (tests 2026-12-13), longer than a frame (33 ms).
 
-    In the thread, over and over, while reading is switched on (set_active):
+    In the thread, over and over, while reading is switched on (set_kind):
       1. Take the newest frame of the "signs" branch (waits up to 0.1 s for one).
-      2. MediaPipe's Gesture Recognizer finds up to 2 hands and names each hand's sign.
+      2. Read it with the model of the kind switched on, for up to 2 people:
+           hand: the Gesture Recognizer names each hand's sign       -> e.g. {"Victory"}
+           pose: the Pose Landmarker's body points, is_antlers       -> {"Antlers"} or {}
+           face: the Face Landmarker's scores, is_mouth_open         -> {"MouthOpen"} or {}
       3. The reading (its time and the set of sign names) is kept for SIGN_HOLD_TIME.
     Switched off, the thread only waits. Measured 2026-12-13 on the ground station: video at
-    25.5-27.2 fps while reading (10-16 readings a second), against ~29 fps without.
+    25.5-27.2 fps while reading hand signs (10-16 readings a second), against ~29 fps without.
     The thread spends its time in calls into MediaPipe's C library through ctypes.CDLL, and
     Python releases its interpreter lock during such calls (Python docs, ctypes, "Loading
     shared libraries"), so the main loop runs meanwhile.
 
     held() tells the main loop which signs count as held. Example with SIGN_HOLD_TIME 1 s,
-    SIGN_HOLD_SHARE 0.6, SIGN_MIN_READINGS 8, and 15 readings in the last second:
+    SIGN_WATCH_TIME 0.8 s, SIGN_HOLD_SHARE 0.6, and 15 readings in the last second, the oldest
+    0.95 s old:
         Victory in 11 of them, None in 4    -> 11 >= 0.6 * 15 = 9: Victory is held
         Victory in 7 of them                -> 7 < 9: not held (yet)
-        only 5 readings (just after a gap)  -> fewer than 8: nothing is held
+    and just after the challenge appeared, 5 readings, all Victory, the oldest 0.4 s old:
+                                            -> watched less than 0.8 s: nothing is held yet
     """
 
     def __init__(self, sink):
-        options = mp_vision.GestureRecognizerOptions(
-            base_options=mp_tasks.BaseOptions(model_asset_path=GESTURE_MODEL),
-            running_mode=mp_vision.RunningMode.VIDEO,   # follows a hand from frame to frame
-            num_hands=2)                                # 2-3 kids may show their hands at once
-        self.recognizer = mp_vision.GestureRecognizer.create_from_options(options)
+        # All three models are loaded once here (a few seconds at start); VIDEO mode follows a
+        # hand, body or face from frame to frame; up to 2 of each: 2-3 kids may show it at once
+        video = mp_vision.RunningMode.VIDEO
+        base = lambda kind: mp_tasks.BaseOptions(model_asset_path=MODELS[kind])
+        self.models = {
+            "hand": mp_vision.GestureRecognizer.create_from_options(
+                mp_vision.GestureRecognizerOptions(base_options=base("hand"), running_mode=video, num_hands=2)),
+            "pose": mp_vision.PoseLandmarker.create_from_options(
+                mp_vision.PoseLandmarkerOptions(base_options=base("pose"), running_mode=video, num_poses=2)),
+            "face": mp_vision.FaceLandmarker.create_from_options(
+                mp_vision.FaceLandmarkerOptions(base_options=base("face"), running_mode=video, num_faces=2,
+                                                output_face_blendshapes=True)),
+        }
         self.sink = sink
-        self.lock = threading.Lock()        # guards readings, n_readings, busy_time
+        self.lock = threading.Lock()        # guards kind, readings, n_readings, busy_time
+        self.kind = None                    # "hand", "pose", "face" or None
         self.readings = collections.deque() # (time.monotonic() of the frame, frozenset of sign names), oldest first
         self.n_readings = 0                 # since the last stats()
         self.busy_time = 0.0                # s spent recognising since the last stats()
@@ -484,35 +570,53 @@ class SignReader:
             rgb = frame_array(sample, 3)
             if rgb is None:
                 continue
+            with self.lock:
+                kind = self.kind
+            if kind is None:
+                continue
             start = time.monotonic()
             ms = max(int(start * 1000), last_ms + 1)    # VIDEO mode needs rising timestamps
             last_ms = ms
-            result = self.recognizer.recognize_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
-            signs = frozenset(hand[0].category_name for hand in result.gestures if hand)
+            signs = self.read(kind, mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
             with self.lock:
+                if kind != self.kind:   # switched while reading: the reading belongs to the old kind
+                    continue
                 self.readings.append((start, signs))
                 while self.readings[0][0] < start - SIGN_HOLD_TIME:
                     self.readings.popleft()
                 self.n_readings += 1
                 self.busy_time += time.monotonic() - start
 
-    def set_active(self, is_active):
-        """Switch reading on or off (Game.wants_signs). Switching off forgets the readings, so a
-        sign shown for one challenge never counts towards the next one."""
-        if is_active:
-            self.active.set()
-        elif self.active.is_set():
-            self.active.clear()
-            with self.lock:
-                self.readings.clear()
+    def read(self, kind, image, ms):
+        """One reading with the model of that kind: the set of sign names it finds."""
+        if kind == "hand":
+            result = self.models["hand"].recognize_for_video(image, ms)
+            return frozenset(hand[0].category_name for hand in result.gestures if hand)
+        if kind == "pose":
+            result = self.models["pose"].detect_for_video(image, ms)
+            return frozenset({"Antlers"}) if any(is_antlers(p) for p in result.pose_landmarks) else frozenset()
+        result = self.models["face"].detect_for_video(image, ms)
+        return frozenset({"MouthOpen"}) if any(is_mouth_open(f) for f in result.face_blendshapes) else frozenset()
+
+    def set_kind(self, kind):
+        """Switch reading to a kind ("hand", "pose", "face") or off (None), as Game.sign_kind
+        says. A switch forgets the readings, so a sign shown for one challenge never counts
+        towards the next one."""
+        with self.lock:
+            if kind == self.kind:
+                return
+            self.kind = kind
+            self.readings.clear()
+        if kind is None: self.active.clear()
+        else: self.active.set()
 
     def held(self, now):
         """The set of sign names that count as held at now (see the class's example)."""
         with self.lock:
-            recent = [signs for t, signs in self.readings if t >= now - SIGN_HOLD_TIME]
-        if len(recent) < SIGN_MIN_READINGS:
+            recent = [(t, signs) for t, signs in self.readings if t >= now - SIGN_HOLD_TIME]
+        if len(recent) < SIGN_MIN_READINGS or now - recent[0][0] < SIGN_WATCH_TIME:
             return set()
-        counts = collections.Counter(name for signs in recent for name in signs)
+        counts = collections.Counter(name for _, signs in recent for name in signs)
         return {name for name, n in counts.items() if n >= SIGN_HOLD_SHARE * len(recent)}
 
     def stats(self):
@@ -527,7 +631,8 @@ class SignReader:
         self.thread.join(timeout=1.0)
         if self.thread.is_alive():  # a recognition is still running: closing would pull its model away
             return
-        self.recognizer.close()
+        for model in self.models.values():
+            model.close()
 
 
 class Controller:
@@ -656,9 +761,9 @@ def main():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     print(f"game: code {game.code} ({len(game.code)} stations), requests to {ROBOT_ADDR[0]}:{ROBOT_ADDR[1]}", flush=True)
     print("hold BACK + press START = pass, hold BACK + press GUIDE = redraw", flush=True)
-    print(f"stations: ArUco 4x4_50 markers {sorted(CHALLENGES)}, hand signs {SIGN_FOR_STATION}", flush=True)
-    if not os.path.isfile(GESTURE_MODEL):
-        sys.exit(f"no hand sign model at {GESTURE_MODEL} (INSTALL.md §3.6)")
+    print(f"stations: ArUco 4x4_50 markers {sorted(CHALLENGES)}, signs {SIGN_FOR_STATION}", flush=True)
+    for path in MODELS.values():
+        if not os.path.isfile(path): sys.exit(f"no model at {path} (INSTALL.md §3.6)")
 
     Gst.init(None)
     screen = Screen()
@@ -691,15 +796,15 @@ def main():
             sample = show_sink.emit("try-pull-sample", int(LOOP_TIMEOUT * Gst.SECOND))
             controller.poll(game)
             now = time.monotonic()
-            signs.set_active(game.wants_signs(now))
+            signs.set_kind(game.sign_kind(now))
             game.signs_held(signs.held(now), now)
             game.send_due(sock)
 
             if now - stats_start >= STATS_INTERVAL:
                 n, busy = signs.stats()
                 elapsed = now - stats_start
-                per_reading = f", {1000 * busy / n:.0f} ms each" if n else " (no sign challenge on the screen)"
-                print(f"video {frames_shown / elapsed:.1f} fps, hand signs {n / elapsed:.1f} readings/s{per_reading}", flush=True)
+                per_reading = f", {1000 * busy / n:.0f} ms each" if n else " (no challenge on the screen)"
+                print(f"video {frames_shown / elapsed:.1f} fps, signs {n / elapsed:.1f} readings/s{per_reading}", flush=True)
                 frames_shown, stats_start = 0, now
 
             if sample is not None:
