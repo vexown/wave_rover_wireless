@@ -550,24 +550,33 @@ journalctl -u controller-tx -f    # "controller connected", "sending to the robo
 The service runs the script from the repo clone, so after a `git pull` only
 `sudo systemctl restart controller-tx` is needed.
 
-**Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(verified on
-the robot, 2026-12-12)*.
+**Treasure hunt game** ([`control/game.py`](control/game.py)) ✅ *(screen and
+buttons verified on the robot, 2026-12-12; station markers not yet)*.
 The kids' game on the GS screen: the robot's video full screen with Polish
-text telling them what to do next. The operator holds BACK + presses START
-("pass") and the robot draws the next digit of the padlock code with its
-RoArm-M3 arm; hold BACK + press GUIDE ("redraw") draws the last one again.
+text telling them what to do next. 4 stations carry ArUco markers
+(DICT_4X4_50, IDs 1-4, 5 cm); when the camera sees one, the screen shows its
+challenge. The operator holds BACK + presses START ("pass") and the robot
+draws that station's digit of the padlock code with its RoArm-M3 arm; hold
+BACK + press GUIDE ("redraw") draws the last one again.
 It reads the same controller as `controller_tx.py` (both can read `js0` at
 once) and sends each request to the same robot address and port, repeated
 for 1 s; how the request travels on, the screen texts and why is in the
 script's header. BACK/START/GUIDE numbers measured 2026-12-12 under `xpad`.
 It uses `play.sh`'s pipeline (§5.2 of ARCHITECTURE.md) and the same UDP port,
-so stop `play.sh` first. Needs nothing beyond what `play.sh` needs, plus
-pygame and the Python GStreamer bindings, both already on Pi OS. Run it by
-hand on the GS, with the code as its argument (it is not stored anywhere):
+so stop `play.sh` first. Needs what `play.sh` needs, pygame and the Python
+GStreamer bindings (both already on Pi OS), and OpenCV with its ArUco module:
+
+```bash
+sudo apt install -y python3-opencv
+python3 -c "import cv2; print(cv2.__version__, hasattr(cv2, 'aruco'))"   # 4.6.0 True on bookworm
+```
+
+Run it by hand on the GS, with the code as its argument (it is not stored
+anywhere):
 
 ```bash
 cd ~/wave_rover_wireless && git pull
-python3 control/game.py 1538      # "controller connected", "video arriving", one line per press
+python3 control/game.py 1538      # "controller connected", "video arriving", one line per station seen and per press
 ```
 
 ### 3.7 Robot's GPS position on the GS (`gpsd`) ✅ *(verified — RPi5 → RPi4B GNSS module, 2026-12-08)*
