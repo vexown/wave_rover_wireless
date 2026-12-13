@@ -10,11 +10,13 @@ win it (the script sees the station's sign, or the operator presses "pass"), the
 robot's RoArm-M3 arm draws that station's digit of the padlock code in the air. The kids write it into box number N on their card (station N
 = box N = the code's N-th digit). After all 4 they know the whole code and can open the padlock.
 
-Usage:   ~/game-venv/bin/python3 game.py <code>        e.g.  ... game.py 1538
-(the venv with MediaPipe, INSTALL.md §3.6)
-The code is only given here, never stored, so it can change without touching the repo.
-Stop play.sh first: both receive the video on UDP 5600. Esc or q on a keyboard attached to
-the ground station, or Ctrl+C in the terminal, ends the game.
+Usage:   ~/game-venv/bin/python3 game.py [code]        e.g.  ... game.py 1538
+(the venv with MediaPipe, INSTALL.md §3.6). Without a code on the command line it is read from
+CODE_FILE on the ground station (one line, e.g. 1538), which the desktop icon relies on
+(game-start.sh). Either way the code is never in the repo, so it can change without touching it.
+Stop play.sh first: both receive the video on UDP 5600. A finger held on the screen's top left
+corner for QUIT_HOLD_TIME, Esc or q on a keyboard attached to the ground station, or Ctrl+C in
+the terminal ends the game.
 
 Markers: ArUco dictionary DICT_4X4_50, marker ID N on station N (IDs 1-4), black square 5 cm
 wide with a white margin around it, printed on matte paper. Tested 2026-12-13 with the robot's
@@ -233,6 +235,10 @@ LOCKOUT_TIME = 20.0     # s
 # check at the rehearsal. Markers are not acted on during this time either.
 WRITE_TIME = 15.0       # s
 
+# Where the padlock code is read from when none is given on the command line (parse_code). Outside
+# the repo, so the code is never committed; the desktop icon starts the game this way.
+CODE_FILE = os.path.expanduser("~/.config/treasure-hunt/code")
+
 # The driver board reads <seq> as an unsigned int and the bridge accepts up to 9 digits
 SEQ_LIMIT = 10 ** 9
 
@@ -269,6 +275,13 @@ NO_VIDEO_TIME = 2.0         # s
 # copies go out at least this often (REPEAT_INTERVAL is 20 ms). Pragmatic.
 LOOP_TIMEOUT = 0.01         # s
 
+# Quitting by touch: a finger held in the top left corner (QUIT_CORNER of the screen's width and
+# height) for QUIT_HOLD_TIME. Started from the desktop icon there is no terminal and maybe no
+# keyboard. Pragmatic: a corner a kid has no reason to touch, and long enough not to happen by
+# accident.
+QUIT_CORNER = 0.15
+QUIT_HOLD_TIME = 3.0        # s
+
 # Text look. Font: DejaVu Sans Bold, installed on the ground station and has all Polish letters
 # (checked 2026-12-12). Sizes are fractions of the screen height (pragmatic: on the 1024x600
 # screen 42 px for the main line, 25 px for the corner).
@@ -280,10 +293,23 @@ TEXT_BACKGROUND = (0, 0, 0, 160)    # black, ~60% opaque, so the text reads on a
 
 
 def parse_code(args):
-    """The padlock code from the command line: one digit per station, e.g. 1538."""
-    if len(args) != 1 or not args[0].isascii() or not args[0].isdigit() or len(args[0]) != len(CHALLENGES):
-        sys.exit(f"usage: game.py <code>   ({len(CHALLENGES)} digits, one per station, e.g. game.py 1538)")
-    return args[0]
+    """
+    The padlock code, one digit per station, e.g. 1538: from the command line, or with nothing
+    there from CODE_FILE.
+    """
+    if len(args) > 1:
+        sys.exit(f"usage: game.py [code]   ({len(CHALLENGES)} digits, one per station, e.g. game.py 1538)")
+    if args:
+        code, source = args[0], "the command line"
+    else:
+        try:
+            with open(CODE_FILE, encoding="ascii") as f:
+                code, source = f.read().strip(), CODE_FILE
+        except (OSError, UnicodeDecodeError) as e:
+            sys.exit(f"no code given and {CODE_FILE} not read ({e}); INSTALL.md §3.6")
+    if not code.isascii() or not code.isdigit() or len(code) != len(CHALLENGES):
+        sys.exit(f"code from {source} must be {len(CHALLENGES)} digits, one per station, e.g. 1538")
+    return code
 
 
 class Game:
@@ -752,7 +778,8 @@ class Screen:
 def main():
     """
     1. Check the code, open the window, start the video pipeline and the sign reader's thread.
-    2. Loop: look for markers in the newest grey frame, if there is a new one; wait up to
+    2. Loop: end the game on Esc / q or a finger held in the quit corner; look for markers in
+       the newest grey frame, if there is a new one; wait up to
        LOOP_TIMEOUT for a frame to show; read the controller; act on held signs; send a
        request copy when due; print the rates every STATS_INTERVAL; draw the frame (or a black
        screen after NO_VIDEO_TIME without one) with the texts for this moment.
@@ -780,6 +807,7 @@ def main():
     last_frame = -NO_VIDEO_TIME     # time.monotonic() of the last frame; starts as "no video"
     last_no_video_draw = 0.0
     is_video = None                 # for printing changes only
+    quit_touch_at = None            # time.monotonic() when a finger went down in the quit corner, or None
     frames_shown = 0                # since the last stats line
     stats_start = time.monotonic()
     try:
@@ -787,6 +815,16 @@ def main():
             for event in pygame.event.get():
                 if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_q)):
                     return
+                # The touchscreen's touches arrive as mouse button events
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    x, y = event.pos
+                    is_corner = x < screen.width * QUIT_CORNER and y < screen.height * QUIT_CORNER
+                    quit_touch_at = time.monotonic() if is_corner else None
+                elif event.type == pygame.MOUSEBUTTONUP:
+                    quit_touch_at = None
+            if quit_touch_at is not None and time.monotonic() - quit_touch_at >= QUIT_HOLD_TIME:
+                print("quit: finger held in the top left corner", flush=True)
+                return
 
             sample = detect_sink.emit("try-pull-sample", 0)   # 0: do not wait, the show frame paces the loop
             if sample is not None:

@@ -602,12 +602,42 @@ cd -
   is slower still) and the Face Landmarker (face points and expression
   scores, 3.8 MB).
 
-Run it by hand on the GS with the venv's Python, with the code as its
-argument (it is not stored anywhere):
+The padlock code is never in the repo. It goes into a file on the GS, which
+the game reads when it is started without a code (one line, e.g. 1538; readable
+only by the user):
+
+```bash
+mkdir -p ~/.config/treasure-hunt
+(umask 077 && echo 1538 > ~/.config/treasure-hunt/code)
+```
+
+**Desktop icon**, so the game starts with a tap on the touchscreen, without a
+PC or a network (the game itself needs neither):
+
+```bash
+cat > ~/Desktop/treasure-hunt.desktop <<EOT
+[Desktop Entry]
+Type=Application
+Name=Poszukiwanie skarbu
+Exec=$HOME/wave_rover_wireless/control/game-start.sh
+Icon=applications-games
+Terminal=false
+EOT
+chmod +x ~/Desktop/treasure-hunt.desktop
+```
+
+[`control/game-start.sh`](control/game-start.sh) runs `game.py` with the
+venv's Python and writes everything it prints to `~/game-logs/<date>_<time>.log`.
+To end the game, hold a finger on the screen's top left corner for 3 s (or
+press Esc or q on a keyboard). Starting it again starts a new game.
+
+Or by hand over SSH, with the venv's Python; a code on the command line is
+used instead of the file:
 
 ```bash
 cd ~/wave_rover_wireless && git pull
-~/game-venv/bin/python3 control/game.py 1538   # "controller connected", "video arriving", one line per station seen, sign held and press
+~/game-venv/bin/python3 control/game.py         # code from the file; "controller connected", "video arriving", one line per station seen, sign held and press
+~/game-venv/bin/python3 control/game.py 1538    # code given here
 ```
 
 ### 3.7 Robot's GPS position on the GS (`gpsd`) ✅ *(verified — RPi5 → RPi4B GNSS module, 2026-12-08)*

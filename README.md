@@ -24,7 +24,8 @@ control/                 controller_tx.py + controller-tx.service (GS):
                          game.py (GS): treasure hunt screen (video + text),
                          station markers (ArUco), kids' signs (MediaPipe:
                          hand signs, poses, faces) and operator buttons ->
-                         the robot's arm draws padlock digits
+                         the robot's arm draws padlock digits;
+                         game-start.sh: starts it from a desktop icon
 map/                     render_tiles.py (PC): offline OSM map tiles for
                          FoxtrotGPS on the GS
 docs/hardware/           BL-M8812EU2 module photos/datasheet screenshots
