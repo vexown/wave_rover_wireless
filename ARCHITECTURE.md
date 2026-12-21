@@ -269,6 +269,15 @@ encoder** (V4L2 M2M device) — near-zero CPU. Streaming-specific flags:
 - `--bitrate 4000000`: 4 Mbps. Chosen to fit MCS 1's usable throughput with
   FEC headroom (§6).
 
+**Focus and exposure.** Camera Module 3 has autofocus, but `cam.sh` fixes the
+lens (`--autofocus-mode manual --lens-position 1.0`, sharpest at 1 m).
+Continuous autofocus re-scans every time the view changes, so on a moving
+robot the picture is soft most of the time. Exposure stays automatic: indoors
+it already runs at the full frame time (~33 ms at 30 fps), so camera shake
+from driving vibration shows as motion blur. A shorter fixed shutter makes
+the picture too dark indoors; the fix for the shake is mechanical (the
+camera mount).
+
 **Packetization.** GStreamer wraps the byte-stream into **RTP**
 (`rtph264pay`): H.264 NAL units chopped to fit ~1400-byte UDP packets
 (FU-A fragmentation), each stamped with a 90 kHz timestamp and sequence

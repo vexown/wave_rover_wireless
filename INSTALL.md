@@ -919,8 +919,10 @@ mounted upside-down, hence `--rotation 180`. Source of truth:
 # Air-side FPV camera capture -> H.264 -> RTP -> wfb-ng drone video (UDP 5602).
 set -e
 WIDTH=1280; HEIGHT=720; FPS=30; BITRATE=4000000   # 4 Mbps; tune for the RF link
+LENS=1.0   # fixed focus, dioptres (1/m): sharpest at 1 m
 
 rpicam-vid -t 0 --nopreview --rotation 180 \
+  --autofocus-mode manual --lens-position "$LENS" \
   --width "$WIDTH" --height "$HEIGHT" --framerate "$FPS" \
   --codec h264 --inline --intra "$FPS" --bitrate "$BITRATE" \
   -o - \
@@ -931,7 +933,8 @@ rpicam-vid -t 0 --nopreview --rotation 180 \
 ```
 
 (`--inline` + `--intra 30` + `config-interval=1` resend SPS/PPS + keyframes so the
-GS can join/recover mid-stream within ~1 s.)
+GS can join/recover mid-stream within ~1 s. Fixed focus: continuous autofocus
+re-scans whenever the view changes, so the picture is soft while driving.)
 
 > ⚠️ **`udpsink sync=false` is load-bearing.** Without it, udpsink (default
 > `sync=true`) paces packets against h264parse's idealized-30fps timestamps;
