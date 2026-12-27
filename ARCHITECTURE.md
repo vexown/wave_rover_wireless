@@ -145,9 +145,11 @@ Makefile checks the kernel's own header instead (`third_party/rtl8812eu/VENDOR.m
 One deliberate oddity: `wifi_region = 'BO'` in the config. Regulatory
 domains cap TX power per channel; wfb-ng ships that workaround so the kernel
 regulatory db doesn't clamp the radio below what the hardware allows. The
-*ethics/legality* of power and channel choice is on you (and note the ham
-question in `SETUP_LOG.md`: ham privileges forbid encryption, and wfb-ng's
-crypto is mandatory — unresolved).
+*ethics/legality* of power and channel choice is on you. In Poland, channel 165
+is license-free up to 25 mW (14 dBm) EIRP, antenna gain included; more needs a
+category 1 ham permit. The ham ban on encryption (ITU Radio Regulations,
+No. 25.2A) covers only transmissions between different countries, so it doesn't
+apply to this link.
 
 ---
 
@@ -348,7 +350,7 @@ udpsrc :5600 → rtpjitterbuffer(50ms) → depay → parse → avdec_h264 → co
   LDPC channel coding. Free robustness, since the hardware supports it.
 - **TX power `1000` = 10 dBm** (the driver takes dBm×100) — a bench setting.
   Range driving wants 20–30 dBm, which is when the thermal check (§2) and
-  the ham/encryption question (§3) become live issues. Only the **drone's**
+  the legal power limit (§3) become live issues. Only the **drone's**
   txpower matters for video; the GS transmits almost nothing.
 
 ## 7. Boot choreography & debugging crib sheet
